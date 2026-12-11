@@ -45,8 +45,9 @@ export async function removeBgFromSource(source: any, width: number, height: num
   const result = seg.segment(source)
   const maskObj: any = result?.confidenceMasks?.[0] || result?.categoryMask || null
   if (!maskObj) throw new Error('Segmentation returned no mask for this frame.')
-  // tasks-vision masks are Image wrappers — drawImage needs the real canvas.
-  const mask = typeof maskObj.getCanvas === 'function' ? maskObj.getCanvas() : maskObj
+  // tasks-vision masks are Image wrappers — drawImage needs the real canvas
+  // (exposed as .canvas in v1.4, or via getCanvas() in older versions).
+  const mask = maskObj.canvas || (typeof maskObj.getCanvas === 'function' ? maskObj.getCanvas() : maskObj)
   const out = document.createElement('canvas')
   out.width = Math.max(2, Math.round(width))
   out.height = Math.max(2, Math.round(height))
