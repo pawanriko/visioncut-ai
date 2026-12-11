@@ -444,17 +444,31 @@ def _value_at(points: list[tuple[float, float]], base: float, t: float) -> float
     return base
 
 
+def _sepia_filter(amount: float) -> str:
+    """Sepia via colorchannelmixer matrix (newer FFmpeg has no sepia filter)."""
+    t = _clamp(float(amount), 0.0, 1.0)
+    # Blend identity with the classic sepia matrix by t.
+    def mix(sepia_v: float) -> float:
+        return (1.0 - t) + t * sepia_v
+    return (
+        "colorchannelmixer="
+        f"rr={mix(0.393):.4f}:rg={t * 0.769:.4f}:rb={t * 0.189:.4f}:"
+        f"gr={t * 0.349:.4f}:gg={mix(0.686):.4f}:gb={t * 0.168:.4f}:"
+        f"br={t * 0.272:.4f}:bg={t * 0.534:.4f}:bb={mix(0.131):.4f}"
+    )
+
+
 def _color_filters(name: str, intensity: float) -> list[str]:
     amount = _clamp(intensity, 0.0, 100.0) / 100.0
     key = str(name or 'none').strip().lower()
     if key == 'cinematic':
         return [f"eq=contrast={1 + 0.2 * amount:.4f}:brightness={-0.05 * amount:.4f}:saturation={1 - 0.1 * amount:.4f}"]
     if key == 'warm':
-        return [f"sepia=intensity={0.25 * amount:.4f}", f"eq=saturation={1 + 0.2 * amount:.4f}:brightness={0.03 * amount:.4f}"]
+        return [_sepia_filter(0.25 * amount), f"eq=saturation={1 + 0.2 * amount:.4f}:brightness={0.03 * amount:.4f}"]
     if key == 'cool':
         return [f"eq=saturation={1 - 0.05 * amount:.4f}:brightness={0.02 * amount:.4f}", f"hue=h={-15 * amount:.4f}"]
     if key == 'vintage':
-        return [f"sepia=intensity={0.45 * amount:.4f}", f"eq=contrast={1 + 0.05 * amount:.4f}:saturation={1 - 0.2 * amount:.4f}"]
+        return [_sepia_filter(0.45 * amount), f"eq=contrast={1 + 0.05 * amount:.4f}:saturation={1 - 0.2 * amount:.4f}"]
     if key in ('black & white', 'black-and-white', 'bw', 'b&w'):
         return ['hue=s=0', f"eq=contrast={1 + 0.1 * amount:.4f}"]
     if key == 'vivid':
@@ -462,7 +476,7 @@ def _color_filters(name: str, intensity: float) -> list[str]:
     if key == 'contrast':
         return [f"eq=contrast={1 + 0.35 * amount:.4f}:saturation={1 + 0.05 * amount:.4f}"]
     if key == 'golden':
-        return [f"sepia=intensity={0.35 * amount:.4f}", f"eq=saturation={1 + 0.25 * amount:.4f}:brightness={0.08 * amount:.4f}"]
+        return [_sepia_filter(0.35 * amount), f"eq=saturation={1 + 0.25 * amount:.4f}:brightness={0.08 * amount:.4f}"]
     if key == 'noir':
         return ['hue=s=0', f"eq=contrast={1 + 0.45 * amount:.4f}:brightness={-0.08 * amount:.4f}"]
     if key == 'pastel':
@@ -472,7 +486,7 @@ def _color_filters(name: str, intensity: float) -> list[str]:
     if key == 'dreamy':
         return [f"eq=brightness={0.15 * amount:.4f}:contrast={1 - 0.18 * amount:.4f}:saturation={1 + 0.1 * amount:.4f}"]
     if key == 'retro':
-        return [f"sepia=intensity={0.3 * amount:.4f}", f"hue=h={-25 * amount:.4f}", f"eq=saturation={1 - 0.15 * amount:.4f}"]
+        return [_sepia_filter(0.3 * amount), f"hue=h={-25 * amount:.4f}", f"eq=saturation={1 - 0.15 * amount:.4f}"]
     if key == 'mono':
         return ['hue=s=0']
     if key == 'sharpen':
@@ -496,7 +510,7 @@ def _adjustment_filter(clip) -> list[str]:
     if b or c or s:
         out.append(f"eq=brightness={b / 100:.4f}:contrast={1 + c / 100:.4f}:saturation={1 + s / 100:.4f}")
     if temp > 0:
-        out.append(f"sepia=intensity={temp * 0.004:.4f}")
+        out.append(_sepia_filter(temp * 0.004))
         out.append(f"eq=saturation={1 + temp * 0.002:.4f}")
     elif temp < 0:
         out.append(f"hue=h={temp * 0.15:.4f}")
