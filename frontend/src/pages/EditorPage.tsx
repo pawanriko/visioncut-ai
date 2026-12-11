@@ -142,11 +142,13 @@ export default function EditorPage() {
           const srcTime = Math.min(maxSrc, (c.sourceStart || 0) + local * speed)
           if (Math.abs(el.currentTime - srcTime) > 0.25) { try { el.currentTime = Math.max(0, srcTime) } catch {} }
           if (playing) { el.play().catch(()=>{}) } else { el.pause() }
-          drawClipToCanvas(ctx, c, el, w, h, local)
+          drawClipToCanvas(ctx, c, el, w, h, local, { backgroundMode: edl.backgroundMode || 'black' })
         }
       } else if (c.type === 'image') {
         const el = mediaCache.current.get(c.id) as HTMLImageElement | undefined
-        drawClipToCanvas(ctx, c, el || null, w, h, local)
+        drawClipToCanvas(ctx, c, el || null, w, h, local, { backgroundMode: edl.backgroundMode || 'black' })
+      } else if (c.type === 'effect') {
+        drawClipToCanvas(ctx, c, null, w, h, local)
       } else if (c.type === 'text' || c.type === 'caption' || c.type === 'sticker') {
         const scaled = { ...c, fontSize: (c.fontSize || 48) }
         drawClipToCanvas(ctx, scaled, null, w, h, local)
@@ -171,7 +173,12 @@ export default function EditorPage() {
         const maxSrc = (c.sourceEnd ?? ((c.sourceStart || 0) + (c.end - c.start) * speed))
         const srcTime = Math.min(maxSrc, (c.sourceStart || 0) + (t - c.start) * speed)
         if (Math.abs(el.currentTime - srcTime) > 0.25) { try { el.currentTime = Math.max(0, srcTime) } catch {} }
-        el.volume = Math.max(0, Math.min(1, c.volume ?? 1))
+        const localT = t - c.start
+        const fadeMul = Math.min(
+          (c.fadeIn ?? 0) > 0 ? localT / (c.fadeIn as number) : 1,
+          (c.fadeOut ?? 0) > 0 ? (c.end - t) / (c.fadeOut as number) : 1,
+        )
+        el.volume = Math.max(0, Math.min(1, (c.volume ?? 1) * Math.max(0, Math.min(1, fadeMul))))
         el.playbackRate = speed
         if (playing) el.play().catch(()=>{}); else el.pause()
       } else { try { el.pause() } catch {} }
@@ -250,6 +257,21 @@ export default function EditorPage() {
     } catch (e:any) { setErr(e.message || 'Upload failed') }
   }
 
+  async function autoCaptionsFromVideo(): Promise<number> {
+    const selAssetId = selectedClip?.type === 'video' ? (selectedClip as any).assetId : null
+    const asset = edl.assets.find(a => a.type === 'video')
+    const assetId = selAssetId || asset?.id
+    if (!assetId) throw new Error('No video in this project yet — upload or import a video first.')
+    const res = await api<{ captions: { start: number; end: number; text: string }[] }>('/api/ai/captions/', {
+      method: 'POST',
+      body: JSON.stringify({ project_id: projectId, asset_id: assetId }),
+    })
+    for (const line of res.captions) {
+      addClip('V2', normalizeClip({ id: uid('cap'), type: 'caption', track: 'V2', name: 'Caption', start: line.start, end: line.end, text: line.text, fontFamily: 'Inter', fontSize: 42, color: '#ffffff', background: 'rgba(0,0,0,0.65)', x: 0, y: 300, scale: 1, opacity: 1, rotation: 0, speed: 1, volume: 1 }, 'V2'))
+    }
+    return res.captions.length
+  }
+
   async function generateSfx(name: SfxName) {
     try {
       setErr('')
@@ -314,7 +336,7 @@ export default function EditorPage() {
               <div className="panel-body">
                 {panel === 'media' && <MediaPanel onUpload={handleUpload} assets={edl.assets} onAdd={addAssetToTimeline} />}
                 {panel === 'text' && <TextPanel onAdd={addTextClip} selected={selectedClip} onChange={updateClip} />}
-                {panel === 'captions' && <CaptionsPanel edl={edl} onAddCaption={(t: string,s: number,e: number)=>{ addClip('V2', normalizeClip({id:uid('cap'),type:'caption',track:'V2',name:'Caption',start:s,end:e,text:t,fontFamily:'Inter',fontSize:42,color:'#f5f5f5',background:'rgba(0,0,0,0.65)',x:0,y:300,scale:1,opacity:1,rotation:0,speed:1,volume:1},'V2')) }} />}
+                {panel === 'captions' && <CaptionsPanel edl={edl} onAddCaption={(t: string,s: number,e: number)=>{ addClip('V2', normalizeClip({id:uid('cap'),type:'caption',track:'V2',name:'Caption',start:s,end:e,text:t,fontFamily:'Inter',fontSize:42,color:'#f5f5f5',background:'rgba(0,0,0,0.65)',x:0,y:300,scale:1,opacity:1,rotation:0,speed:1,volume:1},'V2')) }} onAuto={autoCaptionsFromVideo} />}
                 {panel === 'stickers' && <StickersPanel onAdd={(label)=>addClip('V2', normalizeClip({id:uid('stk'),type:'sticker',track:'V2',name:label,start:playhead,end:playhead+3,text:label,fontSize:72,x:0,y:0,scale:1,opacity:1,rotation:0,speed:1,volume:1,color:'#f5f5f5'},'V2'))} onUploadSticker={(f: File)=>handleUpload(f,'image','V2',true)} />}
                 {panel === 'transitions' && <TransitionsPanel selected={selectedClip} onChange={updateClip} />}
                 {panel === 'filters' && <FiltersPanel selected={selectedClip} onChange={updateClip} />}
@@ -357,6 +379,10 @@ export default function EditorPage() {
                   <option value="9:16">9:16</option>
                   <option value="1:1">1:1</option>
                 </select>
+                <select value={edl.backgroundMode || 'black'} onChange={e=>applyEdl({...edl, backgroundMode: e.target.value})} style={{width:110}} title="Canvas background when media does not fill the frame">
+                  <option value="black">BG: Black</option>
+                  <option value="blur">BG: Blur fill</option>
+                </select>
               </div>
             </div>
             <div className="properties-bar">
@@ -368,6 +394,8 @@ export default function EditorPage() {
                 <div className="prop"><label>Opacity</label><input type="number" step="0.1" min="0" max="1" value={selectedClip.opacity} onChange={e=>updateClip(selectedClip.id,{opacity:Number(e.target.value)})} /></div>
                 <div className="prop"><label>Speed</label><input type="number" step="0.1" min="0.1" max="4" value={selectedClip.speed} onChange={e=>updateClip(selectedClip.id,{speed:Number(e.target.value)})} /></div>
                 <div className="prop"><label>Vol</label><input type="number" step="0.1" min="0" max="2" value={selectedClip.volume} onChange={e=>updateClip(selectedClip.id,{volume:Number(e.target.value)})} /></div>
+                <div className="prop"><label>Fade in</label><input type="number" step="0.1" min="0" max="10" value={selectedClip.fadeIn ?? 0} onChange={e=>updateClip(selectedClip.id,{fadeIn:Number(e.target.value)})} /></div>
+                <div className="prop"><label>Fade out</label><input type="number" step="0.1" min="0" max="10" value={selectedClip.fadeOut ?? 0} onChange={e=>updateClip(selectedClip.id,{fadeOut:Number(e.target.value)})} /></div>
                 <button className="btn btn-ghost" onClick={splitAtPlayhead}>Split (S)</button>
                 <button className="btn btn-ghost" onClick={deleteSelected}>Delete</button>
               </>) : <span className="muted">Select a clip on the timeline</span>}
@@ -475,6 +503,9 @@ function TextPanel({ onAdd, selected, onChange }: any) {
           <div className="field"><label>Font family</label><select value={selected.fontFamily||'Inter'} onChange={e=>onChange(selected.id,{fontFamily:e.target.value})}>{['Inter','Roboto','Poppins','Montserrat','Oswald','Playfair Display','Source Sans 3','Bebas Neue','Lora','JetBrains Mono','Caveat','DM Serif Display'].map(f=><option key={f} value={f}>{f}</option>)}</select></div>
           <div className="field"><label>Entrance animation</label><select value={selected.textAnimation||'none'} onChange={e=>onChange(selected.id,{textAnimation:e.target.value})}>{['none','fade','pop','slide-up','bounce','typewriter'].map(a=><option key={a} value={a}>{a}</option>)}</select></div>
           <div className="field"><label>Animation duration (s)</label><input type="number" step="0.1" min="0.1" max="3" value={selected.textAnimationDuration ?? 0.6} onChange={e=>onChange(selected.id,{textAnimationDuration:Number(e.target.value)})} /></div>
+          <div className="field"><label>Stroke width</label><input type="number" step="1" min="0" max="24" value={selected.strokeWidth ?? 0} onChange={e=>onChange(selected.id,{strokeWidth:Number(e.target.value)})} /></div>
+          <div className="field"><label>Stroke color</label><input value={selected.strokeColor || '#000000'} onChange={e=>onChange(selected.id,{strokeColor:e.target.value})} /></div>
+          <label className="row" style={{gap:8}}><input type="checkbox" checked={Boolean(selected.shadow)} onChange={e=>onChange(selected.id,{shadow:e.target.checked})} style={{height:16,width:16}} /><span style={{fontSize:12}}>Drop shadow</span></label>
         </>
       )}
       <div className="muted" style={{fontSize:12}}>Tip: add text, then select it on the timeline to edit.</div>
@@ -482,13 +513,29 @@ function TextPanel({ onAdd, selected, onChange }: any) {
   )
 }
 
-function CaptionsPanel({ edl, onAddCaption }: any) {
+function CaptionsPanel({ edl, onAddCaption, onAuto }: any) {
   const [text, setText] = useState('Your caption here')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const [msg, setMsg] = useState('')
+  async function runAuto() {
+    setBusy(true); setErr(''); setMsg('')
+    try {
+      const n = await onAuto()
+      setMsg(n ? `${n} caption clip(s) added from the transcript — select any caption on the timeline to edit its text and timing.` : 'No speech was detected in this video.')
+    } catch (e: any) {
+      setErr(e.data?.error || e.message || 'Auto captions failed.')
+    } finally { setBusy(false) }
+  }
   return (
     <div className="stack">
+      <button className="btn btn-primary" onClick={runAuto} disabled={busy}>{busy ? 'Transcribing…' : 'Auto captions from video'}</button>
+      <div className="muted" style={{fontSize:12}}>Uses your BYOK transcription key (Settings → AI Keys) on the selected/first video clip and adds editable caption clips. AutoCut candidates also include captions.</div>
+      {err && <div className="notice error" style={{fontSize:12}}>{err}</div>}
+      {msg && <div className="notice ok" style={{fontSize:12}}>{msg}</div>}
+      <div className="divider" />
       <div className="field"><label>Caption text</label><textarea value={text} onChange={e=>setText(e.target.value)} /></div>
       <button className="btn btn-secondary" onClick={()=>onAddCaption(text, 0, Math.min(4, edl.duration_seconds||4))}>Add caption at start</button>
-      <div className="notice" style={{fontSize:12}}>Auto-captions are generated in AI Auto Cut and can be edited here after.</div>
     </div>
   )
 }
@@ -579,6 +626,7 @@ function EffectsPanel({ selected, onChange, onAddKeyframe, onClearKeyframes }: a
       <div className="field"><label>Opacity</label><input type="range" min={0} max={1} step={0.05} value={selected?.opacity ?? 1} onChange={e=>selected && onChange(selected.id,{opacity:Number(e.target.value)})} disabled={!selected} /></div>
       <div className="field"><label>Scale</label><input type="number" step={0.1} value={selected?.scale ?? 1} onChange={e=>selected && onChange(selected.id,{scale:Number(e.target.value)})} disabled={!selected} /></div>
       <div className="field"><label>Rotation (deg)</label><input type="number" step={1} value={selected?.rotation ?? 0} onChange={e=>selected && onChange(selected.id,{rotation:Number(e.target.value)})} disabled={!selected} /></div>
+      <div className="field"><label>Blend mode</label><select value={selected?.blendMode || 'source-over'} onChange={e=>selected && onChange(selected.id,{blendMode:e.target.value})} disabled={!selected}>{[['source-over','Normal'],['multiply','Multiply'],['screen','Screen'],['overlay','Overlay'],['soft-light','Soft light'],['hard-light','Hard light'],['difference','Difference']].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></div>
       <div className="divider" />
       <div className="muted" style={{fontSize:12}}>Keyframes: move playhead, set transform, then add keyframe.</div>
       <div className="row"><button className="btn btn-secondary" onClick={onAddKeyframe} disabled={!selected}>Add keyframe</button><button className="btn btn-ghost" onClick={onClearKeyframes} disabled={!selected}>Clear</button></div>

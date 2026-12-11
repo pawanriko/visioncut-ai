@@ -20,7 +20,7 @@ export default function ExportPage() {
   const [lastExt, setLastExt] = useState('mp4')
   const [savingAsset, setSavingAsset] = useState(false)
   const [savedAssetId, setSavedAssetId] = useState('')
-  const [resolution, setResolution] = useState<'1080p'|'720p'>('1080p')
+  const [resolution, setResolution] = useState<'1080p'|'720p'|'4k'>('1080p')
   const [quality, setQuality] = useState<'high'|'medium'>('high')
   const [aspect, setAspect] = useState<'16:9'|'9:16'|'1:1'>('16:9')
   const cancelRef = useRef(false)
@@ -30,7 +30,7 @@ export default function ExportPage() {
   const duration = edl.duration_seconds || 0
   const isShort = duration <= 120.5
   const dims = useMemo(() => {
-    const h = resolution === '1080p' ? 1080 : 720
+    const h = resolution === '4k' ? 2160 : resolution === '1080p' ? 1080 : 720
     if (aspect === '9:16') return { w: Math.round(h*9/16), h }
     if (aspect === '1:1') return { w: h, h }
     return { w: Math.round(h*16/9), h }
@@ -139,7 +139,7 @@ export default function ExportPage() {
         <div className="card" style={{padding:20, marginBottom:20}}>
           <div className="stack">
             <div className="field"><label>Format</label><select value="mp4" disabled><option value="mp4">MP4</option></select></div>
-            <div className="field"><label>Resolution</label><select value={resolution} onChange={e=>setResolution(e.target.value as any)}><option value="1080p">1080p</option><option value="720p">720p</option></select></div>
+            <div className="field"><label>Resolution</label><select value={resolution} onChange={e=>setResolution(e.target.value as any)}><option value="1080p">1080p</option><option value="720p">720p</option><option value="4k">4K</option></select></div>
             <div className="field"><label>Aspect ratio</label><select value={aspect} onChange={e=>setAspect(e.target.value as any)}><option value="16:9">16:9</option><option value="9:16">9:16</option><option value="1:1">1:1</option></select></div>
             <div className="field"><label>Quality</label><select value={quality} onChange={e=>setQuality(e.target.value as any)}><option value="high">High</option><option value="medium">Medium</option></select></div>
             <div className="muted" style={{fontSize:12}}>Duration: {duration.toFixed(1)}s · Output: {dims.w}x{dims.h} · No watermark</div>
@@ -213,12 +213,12 @@ async function renderInBrowser(edl: any, width: number, height: number, onProgre
   const hasWebCodecs = typeof (window as any).VideoEncoder !== 'undefined'
   if (hasWebCodecs) {
     try {
-      return await renderWithWebCodecs({ canvas, ctx, clips, mediaMap, duration, fps, totalFrames, width, height, onProgress, isCanceled, mixedAudio, quality })
+      return await renderWithWebCodecs({ canvas, ctx, clips, mediaMap, duration, fps, totalFrames, width, height, onProgress, isCanceled, mixedAudio, quality, backgroundMode: edl.backgroundMode || 'black' })
     } catch (e) {
       console.warn('WebCodecs export failed, falling back to MediaRecorder', e)
     }
   }
-  return await renderWithMediaRecorder({ canvas, ctx, clips, mediaMap, duration, fps, totalFrames, width, height, onProgress, isCanceled, mixedAudio, quality })
+  return await renderWithMediaRecorder({ canvas, ctx, clips, mediaMap, duration, fps, totalFrames, width, height, onProgress, isCanceled, mixedAudio, quality, backgroundMode: edl.backgroundMode || 'black' })
 }
 
 async function renderMixedAudio(clips: AnyClip[], mediaMap: Map<string, any>, duration: number): Promise<AudioBuffer | null> {
@@ -235,13 +235,27 @@ async function renderMixedAudio(clips: AnyClip[], mediaMap: Map<string, any>, du
       const src = off.createBufferSource()
       src.buffer = buf
       const gain = off.createGain()
-      gain.gain.value = typeof c.volume === 'number' ? c.volume : 1
+      const vol = typeof c.volume === 'number' ? c.volume : 1
+      gain.gain.value = vol
       const speed = c.speed && c.speed > 0 ? c.speed : 1
       src.playbackRate.value = speed
       src.connect(gain).connect(off.destination)
       const start = Math.max(0, c.start)
       const offset = Math.max(0, c.sourceStart || 0)
       const clipDur = Math.max(0, (c.end - c.start))
+      const fadeIn = Math.max(0, Math.min(clipDur, Number(c.fadeIn ?? 0) || 0))
+      const fadeOut = Math.max(0, Math.min(clipDur, Number(c.fadeOut ?? 0) || 0))
+      if (fadeIn > 0 || fadeOut > 0) {
+        const endT = start + clipDur
+        if (fadeIn > 0) {
+          gain.gain.setValueAtTime(0.0001, start)
+          gain.gain.exponentialRampToValueAtTime(Math.max(vol, 0.0002), start + fadeIn)
+        }
+        if (fadeOut > 0) {
+          gain.gain.setValueAtTime(Math.max(vol, 0.0002), Math.max(start + fadeIn, endT - fadeOut))
+          gain.gain.exponentialRampToValueAtTime(0.0001, endT)
+        }
+      }
       if (clipDur > 0) src.start(start, offset, Math.max(0.01, clipDur * speed))
     } catch (e) {
       console.warn('Audio clip decode failed', c.name, e)
@@ -321,7 +335,7 @@ async function renderWithWebCodecs(opts: any): Promise<Blob> {
   for (let i = 0; i < totalFrames; i++) {
     if (isCanceled()) { try { videoEncoder.close() } catch {}; throw new Error('canceled') }
     const t = i / fps
-    await drawFrame(ctx, clips, mediaMap, t, width, height)
+    await drawFrame(ctx, clips, mediaMap, t, width, height, opts.backgroundMode || 'black')
     const frame = new (window as any).VideoFrame(canvas, { timestamp: i * frameDurationUs, duration: frameDurationUs })
     videoEncoder.encode(frame, { keyFrame: i % (fps * 2) === 0 })
     frame.close()
@@ -368,7 +382,7 @@ async function renderWithMediaRecorder(opts: any): Promise<Blob> {
   for (let i = 0; i < totalFrames; i++) {
     if (isCanceled()) { try { rec.stop() } catch {}; if (liveCtx) try{liveCtx.close()}catch{}; throw new Error('canceled') }
     const t = i / fps
-    await drawFrame(ctx, clips, mediaMap, t, width, height)
+    await drawFrame(ctx, clips, mediaMap, t, width, height, opts.backgroundMode || 'black')
     if (i % 5 === 0) onProgress(Math.round((i / totalFrames) * 100))
     await sleep(1000 / fps)
   }
@@ -379,7 +393,7 @@ async function renderWithMediaRecorder(opts: any): Promise<Blob> {
   return await done
 }
 
-async function drawFrame(ctx: CanvasRenderingContext2D, clips: any[], mediaMap: Map<string, any>, t: number, w: number, h: number) {
+async function drawFrame(ctx: CanvasRenderingContext2D, clips: any[], mediaMap: Map<string, any>, t: number, w: number, h: number, backgroundMode = 'black') {
   ctx.save(); ctx.fillStyle = '#000'; ctx.fillRect(0,0,w,h); ctx.restore()
   const ordered = clips.filter(c => t >= c.start && t < c.end).sort((a,b)=> (a.track==='V2'?2:1)-(b.track==='V2'?2:1))
   for (const c of ordered) {
@@ -391,11 +405,13 @@ async function drawFrame(ctx: CanvasRenderingContext2D, clips: any[], mediaMap: 
         const maxSrc = (c.sourceEnd ?? ((c.sourceStart || 0) + (c.end - c.start) * speed))
         const srcTime = Math.min(maxSrc, (c.sourceStart || 0) + local * speed)
         await seekVideo(el, srcTime)
-        drawClipToCanvas(ctx, c, el, w, h, local)
+        drawClipToCanvas(ctx, c, el, w, h, local, { backgroundMode })
       }
     } else if (c.type === 'image') {
       const el = mediaMap.get(c.id) as HTMLImageElement | undefined
-      drawClipToCanvas(ctx, c, el || null, w, h, local)
+      drawClipToCanvas(ctx, c, el || null, w, h, local, { backgroundMode })
+    } else if (c.type === 'effect') {
+      drawClipToCanvas(ctx, c, null, w, h, local)
     } else if (c.type === 'text' || c.type === 'caption' || c.type === 'sticker') {
       const scaled = { ...c, fontSize: (c.fontSize || 48) * (w / 1080) }
       drawClipToCanvas(ctx, scaled, null, w, h, local)

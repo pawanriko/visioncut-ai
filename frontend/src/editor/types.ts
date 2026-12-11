@@ -21,6 +21,15 @@ export type Clip = {
   rotation: number
   speed: number
   volume: number
+  // audio fades (seconds, 0 = none)
+  fadeIn?: number
+  fadeOut?: number
+  // blend mode for overlay compositing (CapCut-style)
+  blendMode?: string
+  // text stroke + shadow
+  strokeWidth?: number
+  strokeColor?: string
+  shadow?: boolean
   // text/caption
   text?: string
   fontFamily?: string
@@ -66,6 +75,8 @@ export type EditorState = {
   height: number
   fps: number
   duration_seconds: number
+  /** Canvas fill behind fitted media: 'black' or 'blur' (blurred cover fill). */
+  backgroundMode?: string
   tracks: Track[]
   assets: ProjectAsset[]
 }

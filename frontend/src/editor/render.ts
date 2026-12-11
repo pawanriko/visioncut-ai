@@ -1,7 +1,12 @@
 import type { Clip } from './types'
 import { clipTransformAt, filterToCanvas, transitionAlpha, transitionEdge, clamp01, easeOutCubic, easeOutBack, easeOutBounce } from './renderUtils'
 
-export function drawClipToCanvas(ctx: CanvasRenderingContext2D, clip: Clip, mediaEl: HTMLVideoElement | HTMLImageElement | null, w: number, h: number, localTime?: number) {
+const BLEND_OPS: Record<string, GlobalCompositeOperation> = {
+  'source-over': 'source-over', normal: 'source-over', multiply: 'multiply', screen: 'screen',
+  overlay: 'overlay', 'soft-light': 'soft-light', 'hard-light': 'hard-light', difference: 'difference',
+}
+
+export function drawClipToCanvas(ctx: CanvasRenderingContext2D, clip: Clip, mediaEl: HTMLVideoElement | HTMLImageElement | null, w: number, h: number, localTime?: number, opts?: { backgroundMode?: string }) {
   const t = localTime ?? 0
   const dur = Math.max(0.0001, (clip.end - clip.start))
 
@@ -41,6 +46,7 @@ export function drawClipToCanvas(ctx: CanvasRenderingContext2D, clip: Clip, medi
   else if (trans === 'slide') transOffX = (1 - edge) * w * 0.12
 
   ctx.globalAlpha = (tr.opacity ?? 1) * ta * animAlpha
+  ctx.globalCompositeOperation = BLEND_OPS[(clip.blendMode || 'source-over').toLowerCase()] || 'source-over'
   const cx = w/2 + (tr.x || 0) + transOffX
   const cy = h/2 + (tr.y || 0) + animOffY
   ctx.translate(cx, cy)
@@ -53,6 +59,15 @@ export function drawClipToCanvas(ctx: CanvasRenderingContext2D, clip: Clip, medi
       const ih = (mediaEl as any).videoHeight || (mediaEl as any).naturalHeight || h
       const fit = Math.min(w/iw, h/ih)
       const dw = iw*fit, dh = ih*fit
+      if (opts?.backgroundMode === 'blur') {
+        // Blurred cover fill behind the contained media (CapCut-style).
+        const cover = Math.max(w/iw, h/ih)
+        ctx.save()
+        ctx.filter = `blur(36px) brightness(0.65)`
+        ctx.drawImage(mediaEl as any, -(iw*cover)/2, -(ih*cover)/2, iw*cover, ih*cover)
+        ctx.restore()
+        ctx.filter = 'none'
+      }
       ctx.save()
       if (trans === 'wipe') {
         // Reveal width grows from the left edge during in/out transitions.
@@ -80,8 +95,22 @@ export function drawClipToCanvas(ctx: CanvasRenderingContext2D, clip: Clip, medi
       roundRect(ctx, -bw/2, -bh/2, bw, bh, 8)
       ctx.fill()
     }
+    if (clip.shadow) {
+      ctx.shadowColor = 'rgba(0,0,0,0.65)'
+      ctx.shadowBlur = 10
+      ctx.shadowOffsetY = 4
+    }
+    if ((clip.strokeWidth ?? 0) > 0) {
+      ctx.lineWidth = clip.strokeWidth as number
+      ctx.strokeStyle = clip.strokeColor || '#000000'
+      ctx.lineJoin = 'round'
+      ctx.strokeText(text, 0, 0)
+    }
     ctx.fillStyle = clip.color || '#f5f5f5'
     ctx.fillText(text, 0, 0)
+    ctx.shadowColor = 'transparent'
+    ctx.shadowBlur = 0
+    ctx.shadowOffsetY = 0
     // Typewriter caret while typing.
     if (visibleText !== null && t < dur * 0.85) {
       ctx.fillRect(metrics.width/2 + 2, -fontSize/2, 3, fontSize)
