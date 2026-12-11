@@ -310,7 +310,16 @@ export default function EditorPage() {
                 {panel === 'effects' && <EffectsPanel selected={selectedClip} onChange={updateClip} onAddKeyframe={addKeyframe} onClearKeyframes={clearKeyframes} />}
                 {panel === 'audio' && <AudioPanel onUpload={(f: File)=>handleUpload(f,'audio')} assets={edl.assets.filter(a=>a.type==='audio')} onAdd={addAssetToTimeline} />}
                 {panel === 'templates' && <TemplatesPanelInline onApply={(tpl)=>{ useEditorStore.getState().applyTemplate(tpl) }} />}
-                {panel === 'aiTools' && <AIToolsPanel projectId={projectId!} />}
+                {panel === 'aiTools' && (
+                  <AIToolsPanel
+                    projectId={projectId!}
+                    onAddAudioAsset={(asset: any) => {
+                      addAsset({ id: asset.id, type: asset.type, name: asset.name, url: asset.url, storage_key: asset.storage_key, duration_seconds: asset.duration_seconds, width: asset.width, height: asset.height })
+                      const dur = Math.max(1, asset.duration_seconds || 5)
+                      addClip('A1', normalizeClip({ id: uid('clip'), type: 'audio', track: 'A1', name: asset.name, start: playhead, end: playhead + dur, sourceStart: 0, sourceEnd: dur, assetId: asset.id, storageKey: asset.storage_key, src: asset.url, x: 0, y: 0, scale: 1, opacity: 1, rotation: 0, speed: 1, volume: 1 }, 'A1'))
+                    }}
+                  />
+                )}
                 {panel === 'settings' && <div className="stack"><div className="muted">Project settings</div><div className="field"><label>Aspect ratio</label><div className="muted">{edl.aspect_ratio}</div></div><div className="field"><label>Resolution</label><div className="muted">{edl.width}×{edl.height}</div></div><a className="btn btn-secondary" href="/settings">Open AI Keys & account settings</a></div>}
               </div>
             </div>
@@ -507,7 +516,7 @@ function FiltersPanel({ selected, onChange }: any) {
 function EffectsPanel({ selected, onChange, onAddKeyframe, onClearKeyframes }: any) {
   return (
     <div className="stack">
-      <div className="muted" style={{fontSize:12}}>Effects (MVP): opacity/scale/rotation/speed in properties. Keyframes supported (position/scale/opacity/rotation).</div>
+      <div className="muted" style={{fontSize:12}}>Opacity, scale, rotation and speed are also available in Clip properties. Keyframes support position, scale, opacity and rotation.</div>
       <div className="field"><label>Opacity</label><input type="range" min={0} max={1} step={0.05} value={selected?.opacity ?? 1} onChange={e=>selected && onChange(selected.id,{opacity:Number(e.target.value)})} disabled={!selected} /></div>
       <div className="field"><label>Scale</label><input type="number" step={0.1} value={selected?.scale ?? 1} onChange={e=>selected && onChange(selected.id,{scale:Number(e.target.value)})} disabled={!selected} /></div>
       <div className="field"><label>Rotation (deg)</label><input type="number" step={1} value={selected?.rotation ?? 0} onChange={e=>selected && onChange(selected.id,{rotation:Number(e.target.value)})} disabled={!selected} /></div>
@@ -523,7 +532,7 @@ function AudioPanel({ onUpload, assets, onAdd }: any) {
   return (
     <div className="stack">
       <label className="btn btn-secondary" style={{cursor:'pointer'}}>Upload audio<input type="file" accept="audio/*" style={{display:'none'}} onChange={e=>{const f=e.target.files?.[0]; if(f) onUpload(f); e.currentTarget.value=''}} /></label>
-      <div className="muted" style={{fontSize:12}}>Background music can be added from your uploads. Pixabay Music API integration is wired in backend services (add key via env/config for production use).</div>
+      <div className="muted" style={{fontSize:12}}>Add background music or voiceover you own or are licensed to use. Uploaded audio appears here and can be placed on A1/A2.</div>
       {assets.map((a:any)=> (<div key={a.id} className="list-row" style={{padding:10}}><div style={{fontSize:12}}>{a.name}</div><button className="btn btn-ghost" onClick={()=>onAdd(a,'A1')}>Add</button></div>))}
     </div>
   )
@@ -544,7 +553,38 @@ function TemplatesPanelInline({ onApply }: { onApply:(t:any)=>void }) {
   )
 }
 
-function AIToolsPanel({ projectId }: { projectId: string }) {
+function AIToolsPanel({ projectId, onAddAudioAsset }: { projectId: string; onAddAudioAsset: (asset: any) => void }) {
+  const [text, setText] = useState('')
+  const [provider, setProvider] = useState('openai')
+  const [voice, setVoice] = useState('')
+  const [model, setModel] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const [msg, setMsg] = useState('')
+
+  async function generateVoiceover() {
+    if (!text.trim()) return
+    setBusy(true); setErr(''); setMsg('')
+    try {
+      const res = await api<{ asset: any }>('/api/ai/voiceover/', {
+        method: 'POST',
+        body: JSON.stringify({ project_id: projectId, text: text.trim(), provider, voice: voice.trim(), model: model.trim() }),
+      })
+      onAddAudioAsset(res.asset)
+      setMsg(`Voiceover added to A1 at the playhead (${Math.round(res.asset.duration_seconds || 0)}s). Drag it on the timeline to reposition.`)
+    } catch (e: any) {
+      setErr(e.data?.error || e.message || 'Voiceover generation failed.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const pipelineTools = [
+    { name: 'Auto Captions', description: 'Generated with Auto Cut from word timestamps, then editable as caption clips.' },
+    { name: 'Silence Removal', description: 'Long pauses are cut from Auto Cut candidates before captions are timed.' },
+    { name: 'Auto Reframe 9:16', description: 'Auto Cut tracks the primary face where available and falls back to a blurred-pad reframe.' },
+  ]
+
   return (
     <div className="stack">
       <div className="card" style={{padding:12}}>
@@ -552,9 +592,36 @@ function AIToolsPanel({ projectId }: { projectId: string }) {
         <div className="muted" style={{fontSize:12, margin:'6px 0 10px'}}>Import a long video, transcribe, score strongest moments, auto-cut, caption, reframe 9:16.</div>
         <a className="btn btn-primary" href={`/autocut?projectId=${projectId}`}>Open Auto Cut</a>
       </div>
-      {['Auto Captions','Silence Removal','Auto Reframe 9:16','B-roll Suggestions','Voiceover'].map(name => (
-        <div key={name} className="list-row" style={{padding:12}}><div><div style={{fontSize:13, fontWeight:500}}>{name}</div><div className="muted" style={{fontSize:11}}>{name==='Voiceover'?'Optional (ElevenLabs/OpenAI TTS) — uses your key.':'Available via Auto Cut pipeline / manual tools.'}</div></div><span className="badge">Ready</span></div>
+      {pipelineTools.map(tool => (
+        <div key={tool.name} className="list-row" style={{padding:12}}>
+          <div>
+            <div style={{fontSize:13, fontWeight:500}}>{tool.name}</div>
+            <div className="muted" style={{fontSize:11}}>{tool.description}</div>
+          </div>
+          <a className="btn btn-ghost" href={`/autocut?projectId=${projectId}`}>Use</a>
+        </div>
       ))}
+
+      <div className="card" style={{padding:12}}>
+        <div style={{fontWeight:600}}>Voiceover</div>
+        <div className="muted" style={{fontSize:12, margin:'6px 0 10px'}}>Generate speech with your own ElevenLabs or OpenAI-compatible key. The result is added to A1 at the playhead.</div>
+        <div className="field"><label>Text</label><textarea value={text} onChange={e => setText(e.target.value)} rows={4} placeholder="Type the voiceover script..." /></div>
+        <div className="field">
+          <label>Provider</label>
+          <select value={provider} onChange={e => setProvider(e.target.value)}>
+            <option value="openai">OpenAI speech</option>
+            <option value="elevenlabs">ElevenLabs</option>
+            <option value="custom">Custom OpenAI-compatible speech</option>
+          </select>
+        </div>
+        <div className="field"><label>{provider === 'elevenlabs' ? 'Voice ID' : 'Voice'}</label><input value={voice} onChange={e => setVoice(e.target.value)} placeholder={provider === 'elevenlabs' ? 'ElevenLabs voice ID' : 'alloy'} /></div>
+        <div className="field"><label>Model (optional)</label><input value={model} onChange={e => setModel(e.target.value)} placeholder={provider === 'elevenlabs' ? 'eleven_multilingual_v2' : 'gpt-4o-mini-tts'} /></div>
+        {err && <div className="notice error" style={{fontSize:12}}>{err}</div>}
+        {msg && <div className="notice ok" style={{fontSize:12}}>{msg}</div>}
+        <button className="btn btn-primary" onClick={generateVoiceover} disabled={busy || !text.trim()}>{busy ? 'Generating...' : 'Generate voiceover'}</button>
+        <div className="muted" style={{fontSize:11, marginTop:8}}>No key saved yet? <a href="/settings">Add one in Settings</a>. Manual editing works without any AI key.</div>
+      </div>
+
       <div className="notice" style={{fontSize:12}}>AI results are a starting point — every cut/caption/effect remains editable on the timeline.</div>
     </div>
   )
