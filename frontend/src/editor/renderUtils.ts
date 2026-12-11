@@ -55,7 +55,7 @@ export function filterToCanvas(filter?: string, intensity: number = 100): string
 export function transitionAlpha(clip: Clip, localTime: number, clipDuration: number): number {
   const t = (clip.transition || 'cut').toLowerCase()
   const d = Math.max(0, Math.min(clipDuration / 2, Number(clip.transitionDuration ?? 0.5)))
-  if (t === 'cut' || d <= 0) return 1
+  if (t === 'cut' || t === 'none' || t === '' || d <= 0) return 1
   if (localTime < d) return clamp01(localTime / d)
   if (localTime > clipDuration - d) return clamp01((clipDuration - localTime) / d)
   return 1
