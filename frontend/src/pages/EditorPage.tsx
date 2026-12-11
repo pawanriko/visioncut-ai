@@ -7,7 +7,7 @@ import { uid, normalizeClip, cloneEdl } from '../editor/utils'
 import { api, apiUrl } from '../api/client'
 import { TEMPLATES } from '../assets/templates'
 import { drawClipToCanvas } from '../editor/render'
-import { sourceTimeAt, speedCurveAt } from '../editor/renderUtils'
+import { sourceTimeAt, speedCurveAt, clipTransformAt } from '../editor/renderUtils'
 import { synthSfx, SFX_LIST, type SfxName } from '../editor/sfx'
 
 const SIDEBAR = [
@@ -903,6 +903,67 @@ function t_kf(k: any): string {
   return parts.length ? ` · ${parts.join(' ')}` : ''
 }
 
+const KF_FIELDS = [
+  { id: 'scale', label: 'Scale', min: 0, max: 2, def: 1 },
+  { id: 'opacity', label: 'Opacity', min: 0, max: 1, def: 1 },
+  { id: 'x', label: 'X', min: -400, max: 400, def: 0 },
+  { id: 'y', label: 'Y', min: -400, max: 400, def: 0 },
+  { id: 'rotation', label: 'Rotation', min: -180, max: 180, def: 0 },
+]
+
+function KeyframeGraph({ selected, onChange }: any) {
+  const [field, setField] = useState('scale')
+  const [dragIdx, setDragIdx] = useState<number | null>(null)
+  if (!selected) return null
+  const dur = Math.max(0.1, (selected.end - selected.start) || 0.1)
+  const def = KF_FIELDS.find(f => f.id === field) || KF_FIELDS[0]
+  const W = 280, H = 110, pad = 8
+  const pts = (selected.keyframes || [])
+    .map((k: any, i: number) => ({ k, i }))
+    .filter((p: any) => p.k[field] != null)
+    .sort((a: any, b: any) => a.k.t - b.k.t)
+  const xOf = (t: number) => pad + (t / dur) * (W - pad * 2)
+  const yOf = (v: number) => { const p = Math.max(0, Math.min(1, (v - def.min) / (def.max - def.min))); return H - pad - p * (H - pad * 2) }
+  const toGraph = (e: React.PointerEvent | React.MouseEvent) => {
+    const svg = (e.currentTarget as Element).closest('svg') as unknown as SVGSVGElement | null
+    const host = svg || (e.currentTarget as Element)
+    const r = host.getBoundingClientRect()
+    if (!r.width) return null
+    const vx = ((e as any).clientX - r.left) / r.width * W
+    const vy = ((e as any).clientY - r.top) / r.height * H
+    const t = Math.max(0, Math.min(dur, (vx - pad) / (W - pad * 2) * dur))
+    const p = Math.max(0, Math.min(1, (H - pad - vy) / (H - pad * 2)))
+    return { t: Math.round(t * 100) / 100, v: Math.round((def.min + p * (def.max - def.min)) * 100) / 100 }
+  }
+  const movePoint = (origIdx: number, t: number, v: number) => {
+    const kfs = (selected.keyframes || []).map((k: any, j: number) => (j === origIdx ? { ...k, t, [field]: v } : k)).sort((a: any, b: any) => a.t - b.t)
+    onChange(selected.id, { keyframes: kfs })
+  }
+  return (
+    <div className="stack">
+      <div className="field"><label>Keyframe graph</label>
+        <select value={field} onChange={e=>setField(e.target.value)}>{KF_FIELDS.map(f=><option key={f.id} value={f.id}>{f.label}</option>)}</select>
+      </div>
+      <svg viewBox={`0 0 ${W} ${H}`} style={{ width: '100%', background: '#111', border: '1px solid #2a2a2a', borderRadius: 8, touchAction: 'none' }}
+        onPointerMove={e=>{ if (dragIdx == null) return; const g = toGraph(e); if (g) movePoint(dragIdx, g.t, g.v) }}
+        onPointerUp={()=>setDragIdx(null)}
+        onPointerLeave={()=>setDragIdx(null)}
+        onClick={e=>{ if (dragIdx != null) return; const g = toGraph(e); if (!g) return; const kfs = [...(selected.keyframes || []), { t: g.t, [field]: g.v }].sort((a: any, b: any) => a.t - b.t); onChange(selected.id, { keyframes: kfs }) }}
+      >
+        {[0, 0.5, 1].map(p => <line key={p} x1={pad} x2={W-pad} y1={yOf(def.min + p*(def.max-def.min))} y2={yOf(def.min + p*(def.max-def.min))} stroke="#2a2a2a" strokeWidth="1" />)}
+        {pts.length > 1 && <polyline points={pts.map((p:any) => `${xOf(p.k.t)},${yOf(p.k[field])}`).join(' ')} fill="none" stroke="#22c55e" strokeWidth="2" />}
+        {pts.map((p: any) => (
+          <circle key={p.i} cx={xOf(p.k.t)} cy={yOf(p.k[field])} r={6} fill="#22c55e" stroke="#000" strokeWidth="1.5" style={{cursor:'grab'}}
+            onPointerDown={e=>{ e.stopPropagation(); setDragIdx(p.i); (e.target as Element).setPointerCapture?.(e.pointerId) }}
+            onClick={e=>e.stopPropagation()}
+          />
+        ))}
+      </svg>
+      <div className="muted" style={{fontSize:11}}>Drag points to reshape the curve · click empty area to add a point · × in the list deletes a keyframe.</div>
+    </div>
+  )
+}
+
 function EffectsPanel({ selected, onChange, onAddKeyframe, onClearKeyframes }: any) {
   return (
     <div className="stack">
@@ -937,6 +998,7 @@ function EffectsPanel({ selected, onChange, onAddKeyframe, onClearKeyframes }: a
           ))}
         </div>
       ) : <div className="muted" style={{fontSize:12}}>No keyframes.</div>}
+      {selected && <KeyframeGraph selected={selected} onChange={onChange} />}
     </div>
   )
 }
