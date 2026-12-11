@@ -14,7 +14,6 @@ staticfiles/
 node_modules/
 dist/
 .vite/
-release/
 
 # Env / secrets
 .env
@@ -40,3 +39,7 @@ npm-debug.log*
 _w.js
 _fix*.js
 _fix*.py
+token.json
+*.tsbuildinfo
+backend/media/
+frontend/dist/

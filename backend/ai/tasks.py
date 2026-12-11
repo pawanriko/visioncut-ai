@@ -87,7 +87,6 @@ def run_autocut_job(self, job_id: str):
         job.step = AutoCutJob.STEP_DONE
         job.progress_pct = 100
         job.eta_seconds = 0
-        job.finished_like = True
         job.save()
         return {'ok': True, 'count': len(results)}
     except Exception as exc:
