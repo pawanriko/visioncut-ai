@@ -265,23 +265,23 @@ export default function EditorPage() {
   }
   function clearKeyframes() { if (selectedClip) updateClip(selectedClip.id, { keyframes: [] }) }
 
-  if (loading) return <div className="auth-page"><div className="muted">Loading editor…</div></div>
+  if (loading) return <div className="auth-page"><div className="muted">Loading editor...</div></div>
 
   return (
     <div className="app">
       <div className="topbar">
         <div className="topbar-left">
-          <button className="btn btn-ghost" onClick={()=>nav('/')}>←</button>
+          <button className="btn btn-ghost" onClick={()=>nav('/')}>← Projects</button>
           <input className="project-name" value={edl.name} onChange={e=>renameProject(e.target.value)} />
           <button className="btn btn-ghost" title="Undo (Ctrl+Z)" onClick={undo}>Undo</button>
-          <button className="btn btn-ghost" title="Redo (Ctrl+Shift+Z)" onClick={redo}>Redo</button>
-          <span className="save-status">{saveStatus === 'saving' ? 'Saving…' : saveStatus === 'error' ? 'Save failed' : 'Saved'}</span>
+          <button className="btn btn-ghost" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" onClick={redo}>Redo</button>
+          <span className="save-status">{saveStatus === 'saving' ? 'Saving...' : saveStatus === 'error' ? 'Save failed' : 'Saved'}</span>
         </div>
         <div className="topbar-right">
           <button className="btn btn-primary" onClick={()=>nav(`/autocut?projectId=${projectId}`)}>AI Auto Cut</button>
           <button className="btn btn-primary" onClick={()=>nav(`/export/${projectId}`)}>Export</button>
           <button className="btn btn-primary" onClick={()=>nav(`/publish/${projectId}`)}>Publish</button>
-          <button className="btn btn-ghost" onClick={()=>nav('/settings')} title="Settings">⚙</button>
+          <button className="btn btn-ghost" onClick={()=>nav('/settings')} title="Settings">Settings</button>
         </div>
       </div>
       {err && <div className="notice error" style={{margin:8}}>{err}</div>}
