@@ -51,3 +51,26 @@ class BYOKTests(TestCase):
         p = UserProfile.objects.get(user=self.user)
         self.assertEqual(p.default_transcription_provider, 'openai')
         self.assertEqual(p.default_scoring_provider, 'gemini')
+
+
+class YouTubeOAuthRecordIsolationTests(TestCase):
+    """The YouTube OAuth credential shares the AIProviderKey table but must
+    never surface through the BYOK keys API."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(username='u7', password='pass12345')
+        self.client = Client()
+        self.client.login(username='u7', password='pass12345')
+        self.oauth = AIProviderKey.objects.create(user=self.user, provider='youtube_oauth', label='default')
+        self.oauth.set_key('{"refresh_token": "secret-token-value"}')
+        self.oauth.save()
+
+    def test_oauth_record_not_listed(self):
+        res = self.client.get('/api/accounts/keys/')
+        providers = [k['provider'] for k in res.json()['keys']]
+        self.assertNotIn('youtube_oauth', providers)
+
+    def test_oauth_record_not_reachable_by_id(self):
+        self.assertEqual(self.client.get(f'/api/accounts/keys/{self.oauth.id}/').status_code, 404)
+        self.assertEqual(self.client.delete(f'/api/accounts/keys/{self.oauth.id}/').status_code, 404)
+        self.assertTrue(AIProviderKey.objects.filter(id=self.oauth.id).exists())

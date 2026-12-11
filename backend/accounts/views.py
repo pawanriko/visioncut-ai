@@ -125,7 +125,11 @@ def _serialize_key(k: AIProviderKey):
 @require_http_methods(['GET', 'POST'])
 def keys_list_create(request):
     if request.method == 'GET':
-        keys = AIProviderKey.objects.filter(user=request.user).order_by('provider', 'label', 'id')
+        # BYOK providers only: the YouTube OAuth credential record shares this
+        # table (provider='youtube_oauth') and must never surface here.
+        keys = AIProviderKey.objects.filter(
+            user=request.user, provider__in=dict(AIProviderKey.PROVIDER_CHOICES)
+        ).order_by('provider', 'label', 'id')
         return JsonResponse({'keys': [_serialize_key(k) for k in keys]})
 
     data = _json(request)
@@ -159,7 +163,8 @@ def keys_list_create(request):
 @require_http_methods(['GET', 'PATCH', 'DELETE'])
 def key_detail(request, key_id: int):
     try:
-        obj = AIProviderKey.objects.get(id=key_id, user=request.user)
+        obj = AIProviderKey.objects.get(
+            id=key_id, user=request.user, provider__in=dict(AIProviderKey.PROVIDER_CHOICES))
     except AIProviderKey.DoesNotExist:
         return JsonResponse({'error': 'Key not found.'}, status=404)
 
@@ -189,7 +194,8 @@ def key_detail(request, key_id: int):
 @require_POST
 def key_test(request, key_id: int):
     try:
-        obj = AIProviderKey.objects.get(id=key_id, user=request.user)
+        obj = AIProviderKey.objects.get(
+            id=key_id, user=request.user, provider__in=dict(AIProviderKey.PROVIDER_CHOICES))
     except AIProviderKey.DoesNotExist:
         return JsonResponse({'error': 'Key not found.'}, status=404)
     ok, message = test_provider_connection(obj)
