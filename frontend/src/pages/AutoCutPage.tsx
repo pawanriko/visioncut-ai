@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../api/client'
 
@@ -80,7 +80,7 @@ export default function AutoCutPage() {
               </select>
             </div>
             <div style={{alignSelf:'end', marginBottom:16}}>
-              <button className="btn btn-primary" onClick={start} disabled={busy || !selectedProject || !assetId}>{busy?'Starting…':'Start Auto Cut'}</button>
+              <button className="btn btn-primary" onClick={start} disabled={busy || !selectedProject || !assetId}>{busy?'Starting...':'Start Auto Cut'}</button>
             </div>
           </div>
           <div className="muted" style={{fontSize:12}}>Needs your own AI keys in Settings (transcription + moment scoring). No hidden tool-side AI spend.</div>
@@ -92,7 +92,7 @@ export default function AutoCutPage() {
               <div className="section-title" style={{margin:0}}>2. Progress</div>
               <span className="badge">{job.state}</span>
             </div>
-            <div className="muted" style={{fontSize:12, marginBottom:8}}>Step: {job.step} · {job.progress_pct}% {job.eta_seconds!=null?`· ETA ${job.eta_seconds}s`:''}</div>
+            <div className="muted" style={{fontSize:12, marginBottom:8}}>Step: {job.step} - {job.progress_pct}% {job.eta_seconds!=null?`- ETA ${job.eta_seconds}s`:''}</div>
             <div className="progress" style={{marginBottom:12}}><div className="progress-fill" style={{width:`${job.progress_pct}%`}} /></div>
             {(job.state==='queued' || job.state==='running') && <button className="btn btn-secondary" onClick={cancel}>Cancel</button>}
             {job.error && <div className="notice error" style={{marginTop:12}}>{job.error}</div>}
@@ -107,7 +107,7 @@ export default function AutoCutPage() {
                 <div key={c.asset_id} className="list-row">
                   <div style={{flex:1}}>
                     <div style={{fontWeight:600}}>{c.title || 'Candidate'}</div>
-                    <div className="muted" style={{fontSize:12}}>Score: {c.score} · {Math.round(c.duration_seconds||0)}s · {c.start}s–{c.end}s</div>
+                    <div className="muted" style={{fontSize:12}}>Score: {c.score} · {Math.round(c.duration_seconds||0)}s · {c.start}s-{c.end}s</div>
                     <div className="muted" style={{fontSize:12}}>{(c.hashtags||[]).map((h:string)=>`#${h}`).join(' ')}</div>
                   </div>
                   <button className="btn btn-primary" onClick={()=>nav(`/editor/${c.project_id}`)}>Open in editor</button>

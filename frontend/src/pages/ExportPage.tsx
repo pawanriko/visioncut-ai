@@ -65,12 +65,12 @@ export default function ExportPage() {
     }
   }
 
-  if (loading) return <div className="auth-page"><div className="muted">LoadingÖ</div></div>
+  if (loading) return <div className="auth-page"><div className="muted">Loading...</div></div>
 
   return (
     <div className="app">
       <div className="topbar">
-        <div className="topbar-left"><button className="btn btn-ghost" onClick={()=>nav(`/editor/${projectId}`)}>? Editor</button><div style={{fontWeight:600}}>Export</div></div>
+        <div className="topbar-left"><button className="btn btn-ghost" onClick={()=>nav(`/editor/${projectId}`)}>‚Üê Editor</button><div style={{fontWeight:600}}>Export</div></div>
         <div className="topbar-right"></div>
       </div>
       <div className="page" style={{overflow:'auto', maxWidth:860}}>
@@ -84,7 +84,7 @@ export default function ExportPage() {
             <div className="field"><label>Resolution</label><select value={resolution} onChange={e=>setResolution(e.target.value as any)}><option value="1080p">1080p</option><option value="720p">720p</option></select></div>
             <div className="field"><label>Aspect ratio</label><select value={aspect} onChange={e=>setAspect(e.target.value as any)}><option value="16:9">16:9</option><option value="9:16">9:16</option><option value="1:1">1:1</option></select></div>
             <div className="field"><label>Quality</label><select value={quality} onChange={e=>setQuality(e.target.value as any)}><option value="high">High</option><option value="medium">Medium</option></select></div>
-            <div className="muted" style={{fontSize:12}}>Duration: {duration.toFixed(1)}s ï Output: {dims.w}x{dims.h} ï No watermark</div>
+            <div className="muted" style={{fontSize:12}}>Duration: {duration.toFixed(1)}s ¬∑ Output: {dims.w}x{dims.h} ¬∑ No watermark</div>
           </div>
         </div>
 
@@ -93,7 +93,7 @@ export default function ExportPage() {
           <p className="muted" style={{fontSize:12, marginBottom:12}}>For videos up to 2 minutes. Uses WebCodecs + MP4 muxing when available; falls back to MediaRecorder if needed. Keep this tab open during export.</p>
           {!isShort && <div className="notice warn" style={{marginBottom:12}}>This project is longer than 2 minutes ({duration.toFixed(1)}s). Browser export is disabled for long videos. Use server render below (paid feature).</div>}
           <div className="row">
-            <button className="btn btn-primary" onClick={exportBrowser} disabled={running || !isShort}> {running ? 'ExportingÖ' : 'Export in browser'}</button>
+            <button className="btn btn-primary" onClick={exportBrowser} disabled={running || !isShort}> {running ? 'Exporting-' : 'Export in browser'}</button>
             {running && <button className="btn btn-secondary" onClick={()=>{cancelRef.current=true}}>Cancel</button>}
           </div>
           {(running || progress>0) && <div style={{marginTop:12}}><div className="progress"><div className="progress-fill" style={{width:`${progress}%`}} /></div><div className="muted" style={{fontSize:12, marginTop:6}}>{progress}%</div></div>}

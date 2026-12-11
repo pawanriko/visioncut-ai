@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api/client'
 
@@ -88,7 +88,7 @@ export default function PublishPage() {
             <span className="muted" style={{fontSize:12}}>This video contains AI-edited/synthetic media (sets YouTube containsSyntheticMedia disclosure)</span>
           </label>
           <div className="notice" style={{fontSize:12, marginBottom:16}}>Safety: review before publishing. No mass publishing of near-identical template videos. Private by default with publishAt scheduling.</div>
-          <button className="btn btn-primary" onClick={publishYoutube} disabled={busy || !assetId || !yt.connected}>{busy?'Publishing…':'Publish to YouTube'}</button>
+          <button className="btn btn-primary" onClick={publishYoutube} disabled={busy || !assetId || !yt.connected}>{busy?'Publishing...':'Publish to YouTube'}</button>
         </div>
       </div>
     </div>
