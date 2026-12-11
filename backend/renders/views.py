@@ -7,7 +7,7 @@ from django.contrib.auth.decorators import login_required
 
 from projects.models import Project
 from .models import RenderJob, RenderEntitlement
-from .services import create_long_render_job, get_entitlement
+from .services import create_long_render_job, get_entitlement, refund_long_render_entitlement
 
 
 def _json(request: HttpRequest):
@@ -90,6 +90,11 @@ def render_job_cancel(request, job_id):
     job.state = RenderJob.STATE_CANCELED
     job.error = job.error or 'Canceled by user.'
     job.save(update_fields=['state', 'error', 'updated_at'])
+    # A queued job may never reach a worker, so refund here too. If a worker is
+    # already encoding it sees the canceled state, stops, and this call is a
+    # no-op the second time (idempotent via entitlement_consumed).
+    refund_long_render_entitlement(job)
+    job.refresh_from_db()
     return JsonResponse({'job': _job_payload(job)})
 
 

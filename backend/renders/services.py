@@ -9,6 +9,28 @@ def get_entitlement(user) -> RenderEntitlement:
     return ent
 
 
+def refund_long_render_entitlement(job) -> bool:
+    """Refund the credit consumed by ``job`` exactly once.
+
+    Safe to call from both the cancel endpoint and the worker task: the row
+    lock plus the ``entitlement_consumed`` flag make concurrent calls
+    idempotent. Nothing is refunded once an output file exists.
+    """
+    with transaction.atomic():
+        locked = RenderJob.objects.select_for_update().filter(id=job.id).first()
+        if locked is None or not locked.entitlement_consumed or locked.output_storage_key:
+            return False
+        ent = RenderEntitlement.objects.select_for_update().get_or_create(
+            owner=locked.owner,
+            defaults={'credits_remaining': 0},
+        )[0]
+        ent.credits_remaining += 1
+        ent.save(update_fields=['credits_remaining', 'updated_at'])
+        locked.entitlement_consumed = False
+        locked.save(update_fields=['entitlement_consumed', 'updated_at'])
+        return True
+
+
 def create_long_render_job(*, user, project, edl: dict, duration_seconds: float, resolution: str, aspect_ratio: str):
     """Create a server render job behind the PAID GATE.
 

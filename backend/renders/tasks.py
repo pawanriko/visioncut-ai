@@ -9,7 +9,8 @@ from celery import shared_task
 from django.db import transaction
 from django.utils import timezone
 
-from .models import RenderEntitlement, RenderJob
+from .models import RenderJob
+from .services import refund_long_render_entitlement
 from projects.models import Asset
 from projects.storage import upload_fileobj
 
@@ -38,7 +39,7 @@ def run_render_job(self, job_id: str):
         if locked is None:
             return {'error': 'not found'}
         if locked.state == RenderJob.STATE_CANCELED:
-            _refund_locked(locked)
+            refund_long_render_entitlement(locked)
             return {'ok': False, 'canceled': True}
         if locked.state in (RenderJob.STATE_DONE, RenderJob.STATE_FAILED):
             return {'ok': False, 'state': locked.state}
@@ -136,21 +137,7 @@ def run_render_job(self, job_id: str):
                 locked.finished_at = timezone.now()
                 locked.save(update_fields=['state', 'error', 'finished_at', 'updated_at'])
             if not locked.output_storage_key:
-                _refund_locked(locked)
+                refund_long_render_entitlement(locked)
             return {'ok': False, 'canceled': was_cancelled, 'error': locked.error}
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
-
-
-def _refund_locked(job: RenderJob) -> None:
-    """Refund a consumed render credit. Caller must hold a DB transaction."""
-    if not job.entitlement_consumed or job.output_storage_key:
-        return
-    entitlement, _ = RenderEntitlement.objects.select_for_update().get_or_create(
-        owner=job.owner,
-        defaults={'credits_remaining': 0},
-    )
-    entitlement.credits_remaining += 1
-    entitlement.save(update_fields=['credits_remaining', 'updated_at'])
-    job.entitlement_consumed = False
-    job.save(update_fields=['entitlement_consumed', 'updated_at'])
