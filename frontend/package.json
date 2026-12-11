@@ -3,26 +3,63 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
+  "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
     "build:mobile": "tsc -b && vite build --mode mobile --base=./",
     "build:desktop": "tsc -b && vite build --mode desktop --base=./",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "desktop:dev": "electron .",
+    "desktop:pack": "npm run build:desktop && electron-builder --win --x64",
+    "desktop:build": "npm run build:desktop && electron-builder --win nsis portable --x64"
   },
   "dependencies": {
+    "mediabunny": "^1.0.0",
+    "mp4-muxer": "^5.1.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.26.2",
-    "zustand": "^4.5.5",
-    "mediabunny": "^1.0.0",
-    "mp4-muxer": "^5.1.4"
+    "zustand": "^4.5.5"
   },
   "devDependencies": {
     "@types/react": "^18.3.5",
     "@types/react-dom": "^18.3.0",
     "@vitejs/plugin-react": "^4.3.1",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "typescript": "^5.5.4",
     "vite": "^5.4.3"
+  },
+  "build": {
+    "appId": "ai.visioncut.app",
+    "productName": "VisionCut AI",
+    "copyright": "Copyright © VisionCut AI",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/main.cjs",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "VisionCut AI"
+    }
   }
 }
