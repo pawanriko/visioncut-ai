@@ -10,7 +10,8 @@ type KeyRow = {
 const PROVIDERS = [
   { id: 'openrouter', name: 'OpenRouter', note: 'Default provider for viral-moment scoring models.' },
   { id: 'gemini', name: 'Gemini', note: 'Free-tier capable models for captions + scoring.' },
-  { id: 'openai', name: 'OpenAI', note: 'Transcription / captions (gpt-4o-mini-transcribe recommended).' },
+  { id: 'openai', name: 'OpenAI', note: 'Transcription / captions (gpt-4o-mini-transcribe recommended) and text-to-speech voiceover.' },
+  { id: 'elevenlabs', name: 'ElevenLabs', note: 'Voiceover generation (text-to-speech).' },
   { id: 'custom', name: 'Custom provider', note: 'Any provider. Also usable for v2 generation APIs.' },
 ]
 
@@ -25,6 +26,7 @@ export default function SettingsPage() {
     openrouter: { api_key:'', model_name:'' },
     gemini: { api_key:'', model_name:'' },
     openai: { api_key:'', model_name:'' },
+    elevenlabs: { api_key:'', model_name:'' },
     custom: { api_key:'', model_name:'', base_url:'', label:'default' },
   })
   const [yt, setYt] = useState<{configured:boolean; connected:boolean; channel:any}>({configured:false, connected:false, channel:null})
@@ -127,7 +129,7 @@ export default function SettingsPage() {
                     </div>
                     <div className="field" style={{width:220, marginBottom:0}}>
                       <label>Default model (optional)</label>
-                      <input value={f.model_name} onChange={e=>setForm({...form, [p.id]:{...f, model_name:e.target.value}})} placeholder={p.id==='openai'?'gpt-4o-mini-transcribe':p.id==='gemini'?'gemini-2.0-flash':p.id==='openrouter'?'google/gemini-2.0-flash-001':'model name'} />
+                      <input value={f.model_name} onChange={e=>setForm({...form, [p.id]:{...f, model_name:e.target.value}})} placeholder={p.id==='openai'?'gpt-4o-mini-transcribe':p.id==='gemini'?'gemini-2.0-flash':p.id==='elevenlabs'?'eleven_multilingual_v2':p.id==='openrouter'?'google/gemini-2.0-flash-001':'model name'} />
                     </div>
                     {p.id==='custom' && (
                       <div className="field" style={{flex:1, minWidth:220, marginBottom:0}}>
