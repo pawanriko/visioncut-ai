@@ -169,3 +169,21 @@ class RenderEndpointGateTests(TestCase):
         self.assertEqual(data.get('code'), 'paid_render_required')
         self.assertIn('paid feature', data.get('error', '').lower())
 
+
+
+class LocalMediaTraversalTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username='u8', password='pass12345')
+        self.client = Client()
+        self.client.login(username='u8', password='pass12345')
+
+    def test_local_media_traversal_blocked(self):
+        key = f'uploads/{self.user.id}/../../../config/settings.py'
+        res = self.client.get(f'/api/projects/local-media/{key}')
+        self.assertIn(res.status_code, (403, 404))
+
+    def test_local_upload_traversal_blocked(self):
+        key = f'uploads/{self.user.id}/../../../evil.txt'
+        res = self.client.put(f'/api/projects/local-upload/{key}', data=b'x', content_type='application/octet-stream')
+        self.assertEqual(res.status_code, 403)
+

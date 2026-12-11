@@ -347,6 +347,14 @@ def import_youtube_link(request):
 
     return JsonResponse({'asset': _asset_payload(asset)}, status=201)
 
+def _confined_media_path(key: str):
+    """Resolve key under backend/media, or None if it escapes (../ traversal)."""
+    from django.conf import settings as s
+    root = (s.BASE_DIR / 'media').resolve()
+    dest = (root / key).resolve()
+    return dest if dest.is_relative_to(root) else None
+
+
 @login_required
 @require_http_methods(['PUT'])
 def local_upload(request, key):
@@ -357,7 +365,9 @@ def local_upload(request, key):
     prefix = f"uploads/{request.user.id}/"
     if not key.startswith(prefix):
         return JsonResponse({'error': 'Invalid key.'}, status=403)
-    dest = s.BASE_DIR / 'media' / key
+    dest = _confined_media_path(key)
+    if dest is None:
+        return JsonResponse({'error': 'Invalid key.'}, status=403)
     os.makedirs(dest.parent, exist_ok=True)
     body = getattr(request, 'body', b'')
     if not body:
@@ -396,8 +406,8 @@ def local_media(request, key):
         allowed = Asset.objects.filter(owner=request.user, storage_key=key).exists()
     if not allowed:
         return JsonResponse({'error': 'Not found.'}, status=404)
-    path = s.BASE_DIR / 'media' / key
-    if not os.path.exists(path):
+    path = _confined_media_path(key)
+    if path is None or not os.path.exists(path):
         raise Http404('Not found')
     ct = mimetypes.guess_type(path)[0] or 'application/octet-stream'
     return FileResponse(open(path, 'rb'), content_type=ct)
