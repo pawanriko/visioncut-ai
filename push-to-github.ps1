@@ -1,5 +1,5 @@
 param(
-  [string]$RepoName = "ai-video-editor",
+  [string]$RepoName = "visioncut-ai",
   [ValidateSet("public","private")][string]$Visibility = "private"
 )
 
@@ -18,7 +18,7 @@ git status
 # Commit (no-op safe)
 git diff --cached --quiet
 if ($LASTEXITCODE -ne 0) {
-  git commit -m "Initial commit: AI video editor (Phase 1/2 foundation)"
+  git commit -m "Initial commit: VisionCut AI (Phase 1/2 foundation)"
 } else {
   Write-Host "Nothing to commit."
 }
