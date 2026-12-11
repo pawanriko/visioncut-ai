@@ -15,6 +15,11 @@ export default function AutoCutPage() {
   const [job, setJob] = useState<Job | null>(null)
   const [err, setErr] = useState('')
   const [busy, setBusy] = useState(false)
+  const [transcriptionProvider, setTranscriptionProvider] = useState('openai')
+  const [transcriptionModel, setTranscriptionModel] = useState('')
+  const [scoringProvider, setScoringProvider] = useState('gemini')
+  const [scoringModel, setScoringModel] = useState('')
+  const [language, setLanguage] = useState('')
 
   useEffect(() => { (async()=>{
     try {
@@ -41,7 +46,13 @@ export default function AutoCutPage() {
   async function start() {
     setErr(''); setBusy(true)
     try {
-      const r = await api<{job:Job}>('/api/ai/autocut/start/', { method:'POST', body: JSON.stringify({ project_id: selectedProject, asset_id: assetId, options: {} }) })
+      const options: Record<string, string> = {}
+      if (transcriptionProvider) options.transcription_provider = transcriptionProvider
+      if (transcriptionModel.trim()) options.transcription_model = transcriptionModel.trim()
+      if (scoringProvider) options.scoring_provider = scoringProvider
+      if (scoringModel.trim()) options.scoring_model = scoringModel.trim()
+      if (language.trim()) options.language = language.trim()
+      const r = await api<{job:Job}>('/api/ai/autocut/start/', { method:'POST', body: JSON.stringify({ project_id: selectedProject, asset_id: assetId, options }) })
       setJob(r.job)
     } catch(e:any) { setErr(e.data?.error || e.message) } finally { setBusy(false) }
   }
@@ -83,16 +94,50 @@ export default function AutoCutPage() {
               <button className="btn btn-primary" onClick={start} disabled={busy || !selectedProject || !assetId}>{busy?'Starting...':'Start Auto Cut'}</button>
             </div>
           </div>
-          <div className="muted" style={{fontSize:12}}>Needs your own AI keys in Settings (transcription + moment scoring). No hidden tool-side AI spend.</div>
+          <div className="divider" />
+          <div className="section-title">2. AI options (your BYOK keys)</div>
+          <div className="row" style={{gap:16, flexWrap:'wrap'}}>
+            <div className="field" style={{minWidth:200}}>
+              <label>Transcription provider</label>
+              <select value={transcriptionProvider} onChange={e=>setTranscriptionProvider(e.target.value)}>
+                <option value="openai">OpenAI</option>
+                <option value="gemini">Gemini</option>
+                <option value="openrouter">OpenRouter</option>
+                <option value="custom">Custom</option>
+              </select>
+            </div>
+            <div className="field" style={{flex:1, minWidth:220}}>
+              <label>Transcription model (optional)</label>
+              <input value={transcriptionModel} onChange={e=>setTranscriptionModel(e.target.value)} placeholder={transcriptionProvider === 'gemini' ? 'gemini-2.0-flash' : 'gpt-4o-mini-transcribe'} />
+            </div>
+            <div className="field" style={{minWidth:200}}>
+              <label>Moment scoring provider</label>
+              <select value={scoringProvider} onChange={e=>setScoringProvider(e.target.value)}>
+                <option value="gemini">Gemini</option>
+                <option value="openrouter">OpenRouter</option>
+                <option value="openai">OpenAI</option>
+                <option value="custom">Custom</option>
+              </select>
+            </div>
+            <div className="field" style={{flex:1, minWidth:220}}>
+              <label>Scoring model (optional)</label>
+              <input value={scoringModel} onChange={e=>setScoringModel(e.target.value)} placeholder={scoringProvider === 'openrouter' ? 'google/gemini-2.0-flash-001' : scoringProvider === 'openai' ? 'gpt-4o-mini' : 'gemini-2.0-flash'} />
+            </div>
+            <div className="field" style={{minWidth:180}}>
+              <label>Language hint (optional)</label>
+              <input value={language} onChange={e=>setLanguage(e.target.value)} placeholder="Auto-detect" />
+            </div>
+          </div>
+          <div className="muted" style={{fontSize:12}}>Needs your own AI keys in Settings (transcription + moment scoring). No hidden tool-side AI spend. Blank models use the defaults saved on each key.</div>
         </div>
 
         {job && (
           <div className="card" style={{padding:20, marginBottom:20}}>
             <div className="row" style={{justifyContent:'space-between', marginBottom:8}}>
-              <div className="section-title" style={{margin:0}}>2. Progress</div>
+              <div className="section-title" style={{margin:0}}>3. Progress</div>
               <span className="badge">{job.state}</span>
             </div>
-            <div className="muted" style={{fontSize:12, marginBottom:8}}>Step: {job.step} - {job.progress_pct}% {job.eta_seconds!=null?`- ETA ${job.eta_seconds}s`:''}</div>
+            <div className="muted" style={{fontSize:12, marginBottom:8}}>Step: {job.step} · {job.progress_pct}%{job.eta_seconds!=null?` · ETA ${job.eta_seconds}s`:''}</div>
             <div className="progress" style={{marginBottom:12}}><div className="progress-fill" style={{width:`${job.progress_pct}%`}} /></div>
             {(job.state==='queued' || job.state==='running') && <button className="btn btn-secondary" onClick={cancel}>Cancel</button>}
             {job.error && <div className="notice error" style={{marginTop:12}}>{job.error}</div>}
@@ -101,13 +146,13 @@ export default function AutoCutPage() {
 
         {job && (job.result?.candidates?.length || 0) > 0 && (
           <div className="card" style={{padding:20}}>
-            <div className="section-title">3. Candidates</div>
+            <div className="section-title">4. Candidates</div>
             <div className="list">
               {(job.result.candidates || []).map((c:any) => (
                 <div key={c.asset_id} className="list-row">
                   <div style={{flex:1}}>
                     <div style={{fontWeight:600}}>{c.title || 'Candidate'}</div>
-                    <div className="muted" style={{fontSize:12}}>Score: {c.score} · {Math.round(c.duration_seconds||0)}s · {c.start}s-{c.end}s</div>
+                    <div className="muted" style={{fontSize:12}}>Score: {c.score} · {Math.round(c.duration_seconds||0)}s · {c.start}s-{c.end}s{c.caption_count ? ` · ${c.caption_count} editable captions` : ''}</div>
                     <div className="muted" style={{fontSize:12}}>{(c.hashtags||[]).map((h:string)=>`#${h}`).join(' ')}</div>
                   </div>
                   <button className="btn btn-primary" onClick={()=>nav(`/editor/${c.project_id}`)}>Open in editor</button>
