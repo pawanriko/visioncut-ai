@@ -41,7 +41,9 @@ def test_provider_connection(key: AIProviderKey) -> Tuple[bool, str]:
 
 def _test_openrouter(api_key: str, key: AIProviderKey) -> Tuple[bool, str]:
     base = (key.base_url or 'https://openrouter.ai/api/v1').rstrip('/')
-    r = requests.get(f'{base}/models', headers={'Authorization': f'Bearer {api_key}'}, timeout=15)
+    # /auth/key requires a valid key (401 otherwise); /models is public and
+    # would report any placeholder key as valid.
+    r = requests.get(f'{base}/auth/key', headers={'Authorization': f'Bearer {api_key}'}, timeout=15)
     if r.status_code == 200:
         return True, 'OpenRouter key is valid.'
     if r.status_code in (401, 403):
