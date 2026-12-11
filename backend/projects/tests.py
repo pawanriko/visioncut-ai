@@ -1,4 +1,6 @@
-﻿from django.test import TestCase, Client
+﻿from unittest.mock import patch
+
+from django.test import TestCase, Client
 from django.contrib.auth.models import User
 from projects.models import Project, Asset
 from renders.models import RenderJob, RenderEntitlement
@@ -73,22 +75,58 @@ class YouTubeBodyTests(TestCase):
         self.assertTrue(body['status']['containsSyntheticMedia'])
 
 
-class YouTubeImportOwnershipTests(TestCase):
+class YouTubeLinkImportTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username='u4', password='pass12345')
         self.client = Client()
         self.client.login(username='u4', password='pass12345')
         self.project = Project.objects.create(owner=self.user, name='P3')
 
-    def test_import_requires_connected_channel(self):
+    def test_import_succeeds_without_connected_youtube_account(self):
+        def fake_import(user, project, info):
+            return Asset.objects.create(
+                owner=user,
+                project=project,
+                type=Asset.TYPE_VIDEO,
+                source=Asset.SOURCE_YOUTUBE_OWN,
+                name=info.get('title') or 'YouTube video',
+                storage_key=f"uploads/{user.id}/youtube/{info['video_id']}.mp4",
+                content_type='video/mp4',
+                youtube_video_id=info['video_id'],
+                source_url=info['source_url'],
+                metadata={'title': info.get('title')},
+            )
+
+        # No YouTube OAuth/channel record exists for this user, and the import
+        # path must not consult one.
+        with patch('publishing.youtube.import_youtube_video_to_r2', side_effect=fake_import) as mock_import, \
+             patch('publishing.youtube.get_connected_channel_for_user', side_effect=AssertionError('channel lookup must not be called')) as mock_channel:
+            res = self.client.post('/api/projects/import/youtube/', data={
+                'url': 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+                'project_id': str(self.project.id),
+            }, content_type='application/json')
+
+        self.assertEqual(res.status_code, 201)
+        mock_import.assert_called_once()
+        mock_channel.assert_not_called()
+        data = res.json()
+        asset_id = data['asset']['id']
+        asset = Asset.objects.get(id=asset_id)
+        self.assertEqual(asset.owner, self.user)
+        self.assertEqual(asset.project, self.project)
+        self.assertEqual(asset.youtube_video_id, 'dQw4w9WgXcQ')
+        self.assertEqual(asset.source_url, 'https://www.youtube.com/watch?v=dQw4w9WgXcQ')
+        self.assertNotIn('verified_own_channel', asset.metadata or {})
+
+    def test_import_rejects_invalid_link_with_plain_error(self):
         res = self.client.post('/api/projects/import/youtube/', data={
-            'url': 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+            'url': 'not a youtube link',
             'project_id': str(self.project.id),
         }, content_type='application/json')
-        self.assertEqual(res.status_code, 403)
+        self.assertEqual(res.status_code, 400)
         data = res.json()
-        self.assertEqual(data.get('code'), 'youtube_not_connected')
-        self.assertIn('Connect your YouTube channel', data.get('error', ''))
+        self.assertEqual(data.get('code'), 'invalid_url')
+        self.assertIn('valid YouTube video link', data.get('error', ''))
 
 
 class AutoCutBYOKGateTests(TestCase):

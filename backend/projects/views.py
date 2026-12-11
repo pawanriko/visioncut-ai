@@ -315,31 +315,23 @@ def asset_detail(request, asset_id):
 
 @login_required
 @require_POST
-def import_youtube_own(request):
-    """Method B: import the user's OWN YouTube video.
-    Allowed ONLY when YouTube OAuth is connected and the video is verified as belonging
-    to that connected channel; otherwise block with a clear error.
+def import_youtube_link(request):
+    """Method B: import a YouTube video by link via yt-dlp.
+
+    No connected YouTube account is required and the video's channel is not
+    checked. Invalid, private, deleted, or unavailable videos return a plain
+    400 error. (YouTube OAuth above is only for publishing to a channel.)
     """
-    from publishing.youtube import get_connected_channel_for_user, verify_video_owned_by_channel, import_youtube_video_to_r2
+    from publishing.youtube import import_youtube_video_to_r2, youtube_link_info
     data = _json(request)
     url = (data.get('url') or '').strip()
     project_id = data.get('project_id')
     if not url:
-        return JsonResponse({'error': 'A YouTube link is required.'}, status=400)
+        return JsonResponse({'error': 'A YouTube link is required.', 'code': 'invalid_url'}, status=400)
 
-    channel = get_connected_channel_for_user(request.user)
-    if not channel:
-        return JsonResponse({
-            'error': 'Connect your YouTube channel first. Own-channel verification is required before importing a YouTube link.',
-            'code': 'youtube_not_connected'
-        }, status=403)
-
-    ok, info = verify_video_owned_by_channel(request.user, channel, url)
-    if not ok:
-        return JsonResponse({
-            'error': info.get('error') or 'This video could not be verified as belonging to your connected YouTube channel. Only your own YouTube videos can be imported by link.',
-            'code': info.get('code', 'not_owner')
-        }, status=403)
+    info = youtube_link_info(url)
+    if info is None:
+        return JsonResponse({'error': 'That does not look like a valid YouTube video link.', 'code': 'invalid_url'}, status=400)
 
     project = None
     if project_id:
@@ -348,7 +340,10 @@ def import_youtube_own(request):
     try:
         asset = import_youtube_video_to_r2(request.user, project, info)
     except Exception as exc:
-        return JsonResponse({'error': f'Import failed: {exc.__class__.__name__}. Make sure the video is your own and accessible.'}, status=400)
+        message = str(exc).strip()
+        if not message:
+            message = 'Could not import this YouTube video. Make sure the link is correct and the video is available.'
+        return JsonResponse({'error': message[:300], 'code': 'import_failed'}, status=400)
 
     return JsonResponse({'asset': _asset_payload(asset)}, status=201)
 

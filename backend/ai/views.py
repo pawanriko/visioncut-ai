@@ -49,7 +49,7 @@ def health(request):
 def autocut_start(request):
     """Start the Shorts machine (hero flow).
 
-    Requires a source asset (uploaded file or verified own-YouTube import).
+    Requires a source asset (uploaded file or YouTube link import).
     Uses the user's own API keys for transcription + scoring. No hidden tool-side AI spend.
     """
     data = _json(request)

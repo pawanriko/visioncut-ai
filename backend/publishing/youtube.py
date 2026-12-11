@@ -150,62 +150,86 @@ def extract_video_id(url: str) -> str:
     return ''
 
 
-def verify_video_owned_by_channel(user, channel_rec: AIProviderKey, url: str):
-    """Verify URL points to a video owned by the connected channel.
-    Returns (ok, info). info contains video metadata on success or error details on failure.
+def youtube_link_info(url: str) -> Optional[dict]:
+    """Return canonical link info for a syntactically valid YouTube URL.
+
+    Link import intentionally has no OAuth or channel-ownership requirement:
+    any accessible video can be imported. Richer metadata (title, duration,
+    channel) is filled in by ``import_youtube_video_to_r2`` from yt-dlp when
+    available; sensible defaults are returned here so import can proceed
+    without a connected account.
     """
     video_id = extract_video_id(url)
     if not video_id:
-        return False, {'error': 'That does not look like a valid YouTube video link.', 'code': 'invalid_url'}
-
-    service = get_youtube_service_for_user(user)
-    if service is None:
-        return False, {'error': 'Connect your YouTube channel first. Own-channel verification is required before importing a YouTube link.', 'code': 'youtube_not_connected'}
-
-    # Get connected channel ID
-    try:
-        mine = service.channels().list(part='id,snippet', mine=True, maxResults=5).execute()
-        mine_items = mine.get('items') or []
-        if not mine_items:
-            return False, {'error': 'Could not determine your connected YouTube channel. Reconnect YouTube and try again.', 'code': 'channel_unknown'}
-        my_channel_id = mine_items[0]['id']
-        my_channel_title = (mine_items[0].get('snippet') or {}).get('title') or ''
-    except Exception:
-        return False, {'error': 'Could not verify your YouTube channel. Reconnect YouTube and try again.', 'code': 'channel_check_failed'}
-
-    # Fetch video and check ownership
-    try:
-        resp = service.videos().list(part='snippet,contentDetails,status', id=video_id, maxResults=1).execute()
-        items = resp.get('items') or []
-    except Exception:
-        return False, {'error': 'Could not look up that YouTube video. Make sure the link is correct and the video is accessible.', 'code': 'video_lookup_failed'}
-
-    if not items:
-        return False, {'error': 'Video not found. Only your own YouTube videos can be imported by link.', 'code': 'not_found'}
-
-    video = items[0]
-    snippet = video.get('snippet') or {}
-    owner_channel_id = snippet.get('channelId') or ''
-    if owner_channel_id != my_channel_id:
-        return False, {
-            'error': 'This video is not on your connected YouTube channel. Only your own YouTube videos can be imported by link. Connect the correct channel or upload the file directly.',
-            'code': 'not_owner',
-        }
-
-    # Ownership verified.
-    title = snippet.get('title') or f'YouTube video {video_id}'
-    description = snippet.get('description') or ''
-    duration_iso = (video.get('contentDetails') or {}).get('duration') or ''
-    return True, {
+        return None
+    return {
         'video_id': video_id,
-        'channel_id': owner_channel_id,
-        'channel_title': my_channel_title,
-        'title': title,
-        'description': description,
-        'duration_iso': duration_iso,
+        'channel_id': '',
+        'channel_title': '',
+        'title': f'YouTube video {video_id}',
+        'description': '',
+        'duration_iso': '',
         'source_url': f'https://www.youtube.com/watch?v={video_id}',
         'thumbnail_url': f'https://i.ytimg.com/vi/{video_id}/hqdefault.jpg',
     }
+
+
+def _friendly_youtube_import_error(output: str) -> str:
+    """Map yt-dlp failures to one plain, user-facing import message."""
+    text = (output or '').lower()
+    if 'private video' in text:
+        return 'This YouTube video is private and cannot be imported.'
+    if any(p in text for p in ('video unavailable', 'has been removed', 'has been deleted', 'no longer available', 'video deleted')):
+        return 'This YouTube video is unavailable or has been deleted.'
+    if 'unsupported url' in text or 'invalid url' in text or 'malformed' in text:
+        return 'That does not look like a valid YouTube video link.'
+    if 'sign in to confirm' in text or 'not a bot' in text:
+        return 'YouTube blocked this download request. Try again later, or upload the video file directly.'
+    return 'Could not import this YouTube video. Make sure the link is correct and the video is available.'
+
+
+def _fetch_youtube_metadata(source_url: str) -> dict:
+    """Best-effort yt-dlp metadata probe (title/duration/channel/thumbnail)."""
+    import subprocess
+    import sys
+
+    commands = [
+        [sys.executable, '-m', 'yt_dlp', '--dump-single-json', '--skip-download', '--no-playlist', '--quiet', '--no-warnings', source_url],
+        ['yt-dlp', '--dump-single-json', '--skip-download', '--no-playlist', '--quiet', '--no-warnings', source_url],
+    ]
+    for cmd in commands:
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+        except Exception:
+            continue
+        if proc.returncode != 0:
+            continue
+        stdout = proc.stdout or ''
+        start = stdout.find('{')
+        if start < 0:
+            continue
+        try:
+            data = json.loads(stdout[start:])
+        except Exception:
+            continue
+        if isinstance(data, dict):
+            return data
+    return {}
+
+
+def _probe_downloaded_duration(path: str) -> float:
+    import subprocess
+
+    try:
+        proc = subprocess.run(
+            ['ffprobe', '-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', path],
+            capture_output=True, text=True, timeout=60,
+        )
+        if proc.returncode == 0:
+            return float((proc.stdout or '0').strip() or 0)
+    except Exception:
+        pass
+    return 0.0
 
 
 def _parse_iso8601_duration_seconds(value: str) -> float:
@@ -223,88 +247,108 @@ def _parse_iso8601_duration_seconds(value: str) -> float:
 
 
 def import_youtube_video_to_r2(user, project: Optional[Project], info: dict) -> Asset:
-    """Download the user's OWN verified YouTube video and store it in R2 as an Asset.
+    """Download a YouTube video by link and store it in R2 as an Asset.
 
-    This is used ONLY after ownership verification. We do NOT support downloading
-    other people's videos.
+    No connected YouTube account and no channel-ownership check are required.
+    Invalid, private, deleted, or otherwise unavailable videos raise a
+    RuntimeError carrying one plain user-facing message (the view turns it
+    into a 400 response rather than crashing).
     """
+    import subprocess
+    import sys
+
     video_id = info['video_id']
     source_url = info['source_url']
-    title = (info.get('title') or f'youtube-{video_id}')[:255]
+
+    # Best-effort metadata for naming the asset; import proceeds with the
+    # defaults from youtube_link_info() if the probe is unavailable.
+    probed = _fetch_youtube_metadata(source_url)
+    title = str(probed.get('title') or info.get('title') or f'YouTube video {video_id}')[:255]
+    description = str(probed.get('description') or info.get('description') or '')
+    thumbnail_url = str(probed.get('thumbnail') or info.get('thumbnail_url') or '')
+    channel_id = str(probed.get('channel_id') or info.get('channel_id') or '')
+    channel_title = str(probed.get('channel') or probed.get('uploader') or info.get('channel_title') or '')
+    try:
+        probed_duration = float(probed.get('duration') or 0)
+    except (TypeError, ValueError):
+        probed_duration = 0.0
+    duration = probed_duration or _parse_iso8601_duration_seconds(info.get('duration_iso') or '')
 
     # Download via yt-dlp (must be available on the worker/server). We keep this
     # server-side so the browser never handles the raw YouTube media.
-    import subprocess, sys
-
     tmpdir = tempfile.mkdtemp(prefix='ytimport_')
-    outtmpl = os.path.join(tmpdir, f'{video_id}.%(ext)s')
-    cmd = [
-        sys.executable, '-m', 'yt_dlp',
-        '--no-playlist',
-        '-f', 'bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b',
-        '--merge-output-format', 'mp4',
-        '-o', outtmpl,
-        source_url,
-    ]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
-    if proc.returncode != 0:
-        # fallback: try yt_dlp binary name
-        cmd2 = ['yt-dlp', '--no-playlist', '-f', 'bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b', '--merge-output-format', 'mp4', '-o', outtmpl, source_url]
-        proc2 = subprocess.run(cmd2, capture_output=True, text=True)
-        if proc2.returncode != 0:
-            raise RuntimeError((proc.stderr or proc.stdout or proc2.stderr or proc2.stdout or 'yt-dlp failed')[:500])
-
-    # find downloaded file
-    files = [os.path.join(tmpdir, f) for f in os.listdir(tmpdir) if os.path.isfile(os.path.join(tmpdir, f))]
-    if not files:
-        raise RuntimeError('Download produced no file')
-    src = max(files, key=lambda p: os.path.getsize(p))
-    ext = os.path.splitext(src)[1].lower() or '.mp4'
-    key = f"uploads/{user.id}/youtube/{video_id}{ext}"
-    size_bytes = os.path.getsize(src)
-
-    # sha256
-    h = hashlib.sha256()
-    with open(src, 'rb') as f:
-        for chunk in iter(lambda: f.read(1024 * 1024), b''):
-            h.update(chunk)
-    sha = h.hexdigest()
-
-    with open(src, 'rb') as f:
-        upload_fileobj(f, key, content_type='video/mp4')
-
-    duration = _parse_iso8601_duration_seconds(info.get('duration_iso') or '')
-
-    # cleanup temp
     try:
-        for p in files:
-            os.remove(p)
-        os.rmdir(tmpdir)
-    except Exception:
-        pass
+        outtmpl = os.path.join(tmpdir, f'{video_id}.%(ext)s')
+        cmd = [
+            sys.executable, '-m', 'yt_dlp',
+            '--no-playlist',
+            '-f', 'bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b',
+            '--merge-output-format', 'mp4',
+            '-o', outtmpl,
+            source_url,
+        ]
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        if proc.returncode != 0:
+            # fallback: try yt_dlp binary name
+            cmd2 = ['yt-dlp', '--no-playlist', '-f', 'bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b', '--merge-output-format', 'mp4', '-o', outtmpl, source_url]
+            proc2 = subprocess.run(cmd2, capture_output=True, text=True)
+            if proc2.returncode != 0:
+                combined = '\n'.join(x for x in (proc.stderr, proc.stdout, proc2.stderr, proc2.stdout) if x)
+                raise RuntimeError(_friendly_youtube_import_error(combined))
 
-    asset = Asset.objects.create(
-        owner=user,
-        project=project,
-        type=Asset.TYPE_VIDEO,
-        source=Asset.SOURCE_YOUTUBE_OWN,
-        name=title,
-        storage_key=key,
-        content_type='video/mp4',
-        size_bytes=size_bytes,
-        duration_seconds=duration,
-        sha256=sha,
-        youtube_video_id=video_id,
-        youtube_channel_id=info.get('channel_id', ''),
-        source_url=source_url,
-        metadata={
-            'title': info.get('title'),
-            'description': info.get('description', ''),
-            'thumbnail_url': info.get('thumbnail_url', ''),
-            'verified_own_channel': True,
-        },
-    )
-    return asset
+        # find downloaded file
+        files = [os.path.join(tmpdir, f) for f in os.listdir(tmpdir) if os.path.isfile(os.path.join(tmpdir, f))]
+        if not files:
+            raise RuntimeError(_friendly_youtube_import_error('Download produced no file'))
+        src = max(files, key=lambda p: os.path.getsize(p))
+        ext = os.path.splitext(src)[1].lower() or '.mp4'
+        key = f"uploads/{user.id}/youtube/{video_id}{ext}"
+        size_bytes = os.path.getsize(src)
+
+        # sha256 dedup fingerprint (same as before)
+        h = hashlib.sha256()
+        with open(src, 'rb') as f:
+            for chunk in iter(lambda: f.read(1024 * 1024), b''):
+                h.update(chunk)
+        sha = h.hexdigest()
+
+        with open(src, 'rb') as f:
+            upload_fileobj(f, key, content_type='video/mp4')
+
+        if not duration:
+            duration = _probe_downloaded_duration(src)
+
+        return Asset.objects.create(
+            owner=user,
+            project=project,
+            type=Asset.TYPE_VIDEO,
+            source=Asset.SOURCE_YOUTUBE_OWN,
+            name=title,
+            storage_key=key,
+            content_type='video/mp4',
+            size_bytes=size_bytes,
+            duration_seconds=duration,
+            sha256=sha,
+            youtube_video_id=video_id,
+            youtube_channel_id=channel_id,
+            source_url=source_url,
+            metadata={
+                'title': title,
+                'description': description,
+                'thumbnail_url': thumbnail_url,
+                'channel_title': channel_title,
+            },
+        )
+    finally:
+        try:
+            for name in os.listdir(tmpdir):
+                try:
+                    os.remove(os.path.join(tmpdir, name))
+                except Exception:
+                    pass
+            os.rmdir(tmpdir)
+        except Exception:
+            pass
 
 
 # ---------------------- Upload (ported from uploader.py) ----------------------

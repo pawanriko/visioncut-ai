@@ -50,7 +50,7 @@ class Asset(models.Model):
     type = models.CharField(max_length=20, choices=TYPE_CHOICES)
     source = models.CharField(max_length=30, choices=SOURCE_CHOICES, default=SOURCE_UPLOAD)
     name = models.CharField(max_length=255)
-    # Storage location (R2 key) and/or original URL (for verified own-YT import reference)
+    # Storage location (R2 key) and/or original URL (for YouTube link imports)
     storage_key = models.CharField(max_length=700, blank=True, default='')
     content_type = models.CharField(max_length=120, blank=True, default='')
     size_bytes = models.BigIntegerField(default=0)
@@ -59,7 +59,7 @@ class Asset(models.Model):
     height = models.PositiveIntegerField(default=0)
     fps = models.FloatField(default=0)
     sha256 = models.CharField(max_length=64, blank=True, default='')
-    # For YouTube imports (own videos only)
+    # For YouTube link imports
     youtube_video_id = models.CharField(max_length=40, blank=True, default='')
     youtube_channel_id = models.CharField(max_length=80, blank=True, default='')
     source_url = models.URLField(blank=True, default='')
