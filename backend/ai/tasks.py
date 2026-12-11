@@ -157,6 +157,35 @@ def _render_candidate(job: AutoCutJob, src_path: str, transcript: dict, cand: di
     srt_path = os.path.join(tmpdir, f'cand_{idx}.srt')
     _write_srt(seg_words, srt_path)
     burn_captions_and_encode(vertical_path, captioned_path, srt_path=srt_path if os.path.exists(srt_path) and os.path.getsize(srt_path)>0 else None)
+    caption_lines = build_caption_lines(seg_words)
+
+    # Upload the clean (pre-caption) vertical too: the candidate project edits
+    # this file with real caption clips, while the burned-in render above is
+    # the ready-to-publish asset.
+    clean_key = f"autocut/{job.owner_id}/{job.project_id}/{job.id}/candidate_{idx}_clean.mp4"
+    with open(vertical_path, 'rb') as f:
+        upload_fileobj(f, clean_key, content_type='video/mp4')
+    clean_asset = Asset.objects.create(
+        owner=job.owner,
+        project=job.project,
+        type=Asset.TYPE_VIDEO,
+        source=Asset.SOURCE_GENERATED,
+        name=f"Short {idx} - {(cand.get('title') or 'Candidate')[:120]} (editable clean)",
+        storage_key=clean_key,
+        content_type='video/mp4',
+        size_bytes=os.path.getsize(vertical_path),
+        duration_seconds=_probe_duration(vertical_path) or duration,
+        width=1080,
+        height=1920,
+        metadata={
+            'kind': 'autocut_candidate_clean',
+            'source_asset_id': str(job.source_asset_id),
+            'start': start,
+            'end': end,
+            'score': cand.get('score'),
+            'title': cand.get('title'),
+        },
+    )
 
     # upload output asset
     out_key = f"autocut/{job.owner_id}/{job.project_id}/{job.id}/candidate_{idx}.mp4"
@@ -188,8 +217,11 @@ def _render_candidate(job: AutoCutJob, src_path: str, transcript: dict, cand: di
             'title': cand.get('title'),
             'hashtags': cand.get('hashtags', []),
             'hook': cand.get('hook'),
+            'clean_asset_id': str(clean_asset.id),
         }
     )
+    clean_asset.metadata = {**(clean_asset.metadata or {}), 'rendered_asset_id': str(asset.id)}
+    clean_asset.save(update_fields=['metadata', 'updated_at'])
 
     # create a project per candidate? better create a candidate EDL payload; also a derived project for "Open in editor"
     candidate_project = Project.objects.create(
@@ -199,15 +231,19 @@ def _render_candidate(job: AutoCutJob, src_path: str, transcript: dict, cand: di
         width=1080,
         height=1920,
         duration_seconds=out_duration,
-        edl=_candidate_edl(asset, out_duration, cand),
+        edl=_candidate_edl(clean_asset, out_duration, cand, caption_lines),
     )
-    # link asset to candidate project
+    # link both renders to the candidate project (clean editable + burned-in)
     asset.project = candidate_project
     asset.save(update_fields=['project'])
+    clean_asset.project = candidate_project
+    clean_asset.save(update_fields=['project'])
 
     return {
         'index': idx,
         'asset_id': str(asset.id),
+        'clean_asset_id': str(clean_asset.id),
+        'caption_count': len(caption_lines),
         'project_id': str(candidate_project.id),
         'start': start,
         'end': end,
@@ -219,29 +255,70 @@ def _render_candidate(job: AutoCutJob, src_path: str, transcript: dict, cand: di
     }
 
 
-def _candidate_edl(asset: Asset, duration: float, cand: dict) -> dict:
+def _candidate_edl(asset: Asset, duration: float, cand: dict, caption_lines=()) -> dict:
     clip = {
         'id': f'clip_{asset.id}',
         'type': 'video',
         'asset_id': str(asset.id),
+        'assetId': str(asset.id),
         'storage_key': asset.storage_key,
+        'storageKey': asset.storage_key,
         'name': asset.name,
         'track': 'V1',
         'start': 0,
         'end': duration,
         'source_start': 0,
         'source_end': duration,
+        'sourceStart': 0,
+        'sourceEnd': duration,
         'speed': 1,
         'volume': 1,
+        'filter': 'none',
+        'filterIntensity': 100,
+        'transition': 'cut',
+        'transitionDuration': 0.5,
         'x': 0, 'y': 0, 'scale': 1, 'opacity': 1, 'rotation': 0,
     }
+    caption_clips = []
+    for i, line in enumerate(caption_lines or [], start=1):
+        try:
+            cap_start = max(0.0, float(line.get('start', 0)))
+            cap_end = min(float(duration), float(line.get('end', cap_start)))
+        except (TypeError, ValueError):
+            continue
+        if cap_end <= cap_start:
+            continue
+        caption_clips.append({
+            'id': f'cap_{asset.id}_{i}',
+            'type': 'caption',
+            'track': 'V2',
+            'name': f'Caption {i}',
+            'start': round(cap_start, 3),
+            'end': round(cap_end, 3),
+            'sourceStart': 0,
+            'sourceEnd': round(cap_end - cap_start, 3),
+            'text': str(line.get('text') or ''),
+            'fontFamily': 'Inter',
+            'fontSize': 44,
+            'color': '#ffffff',
+            'background': 'rgba(0,0,0,0.65)',
+            'x': 0, 'y': 300, 'scale': 1, 'opacity': 1, 'rotation': 0,
+            'speed': 1, 'volume': 1,
+            'filter': 'none',
+            'filterIntensity': 100,
+            'transition': 'cut',
+            'transitionDuration': 0.5,
+        })
     return {
         'version': 1,
         'aspect_ratio': '9:16',
+        'width': 1080,
+        'height': 1920,
+        'fps': 30,
         'name': cand.get('title') or 'Short candidate',
         'duration_seconds': duration,
         'tracks': [
-            {'id': 'V2', 'kind': 'video', 'label': 'Video 2 (overlays, stickers, text)', 'clips': []},
+            {'id': 'V2', 'kind': 'video', 'label': 'Video 2 (overlays, stickers, text)', 'clips': caption_clips},
             {'id': 'V1', 'kind': 'video', 'label': 'Video 1 (main clips)', 'clips': [clip]},
             {'id': 'A1', 'kind': 'audio', 'label': 'Audio 1 (music, voiceover)', 'clips': []},
             {'id': 'A2', 'kind': 'audio', 'label': 'Audio 2 (SFX)', 'clips': []},
