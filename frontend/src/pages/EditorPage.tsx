@@ -274,15 +274,15 @@ export default function EditorPage() {
         <div className="topbar-left">
           <button className="btn btn-ghost" onClick={()=>nav('/')}>← Projects</button>
           <input className="project-name" value={edl.name} onChange={e=>renameProject(e.target.value)} />
-          <button className="btn btn-ghost" title="Undo (Ctrl+Z)" onClick={undo}>Undo</button>
-          <button className="btn btn-ghost" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" onClick={redo}>Redo</button>
-          <span className="save-status">{saveStatus === 'saving' ? 'Saving...' : saveStatus === 'error' ? 'Save failed' : 'Saved'}</span>
+          <button className="btn btn-ghost hide-sm" title="Undo (Ctrl+Z)" onClick={undo}>Undo</button>
+          <button className="btn btn-ghost hide-sm" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" onClick={redo}>Redo</button>
+          <span className="save-status hide-sm">{saveStatus === 'saving' ? 'Saving...' : saveStatus === 'error' ? 'Save failed' : 'Saved'}</span>
         </div>
         <div className="topbar-right">
-          <button className="btn btn-primary" onClick={()=>nav(`/autocut?projectId=${projectId}`)}>AI Auto Cut</button>
+          <button className="btn btn-primary" onClick={()=>nav(`/autocut?projectId=${projectId}`)}><span className="lbl-full">AI Auto Cut</span><span className="lbl-short">Auto Cut</span></button>
           <button className="btn btn-primary" onClick={()=>nav(`/export/${projectId}`)}>Export</button>
           <button className="btn btn-primary" onClick={()=>nav(`/publish/${projectId}`)}>Publish</button>
-          <button className="btn btn-ghost" onClick={()=>nav('/settings')} title="Settings">Settings</button>
+          <button className="btn btn-ghost hide-sm" onClick={()=>nav('/settings')} title="Settings">Settings</button>
         </div>
       </div>
       {err && <div className="notice error" style={{margin:8}}>{err}</div>}
@@ -412,7 +412,6 @@ export default function EditorPage() {
           </div>
         </div>
       </div>
-      <div className="desktop-only-notice"><div className="card" style={{padding:24, maxWidth:420}}><div className="section-title">Desktop recommended</div><div className="muted">The editor is built for desktop (mouse + keyboard). For full editing, open this on a desktop browser.</div></div></div>
     </div>
   )
 }

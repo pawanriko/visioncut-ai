@@ -62,12 +62,14 @@ a { color: var(--text); text-decoration: none; }
 
 .main { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .workspace { flex: 1; min-height: 0; display: flex; }
-.sidebar { width: 232px; min-width: 232px; background: var(--panel); border-right: 1px solid var(--border); padding: 8px; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; }
-.sidebar-item { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px; border-radius: 6px; color: var(--text-secondary); font-size: 13px; position: relative; }
+/* CapCut-style left icon rail (desktop): icon over label, like CapCut PC. */
+.sidebar { width: 84px; min-width: 84px; background: var(--panel); border-right: 1px solid var(--border); padding: 10px 6px; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; overflow-x: hidden; }
+.sidebar-item { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; height: 66px; padding: 8px 4px; border-radius: 10px; color: var(--text-secondary); font-size: 11px; position: relative; }
 .sidebar-item:hover { background: var(--panel-raised); color: var(--text); }
 .sidebar-item.active { background: var(--panel-raised); color: var(--text); }
-.sidebar-item.active::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 2px; background: var(--accent); border-radius: 2px; }
-.sidebar-icon { width: 18px; text-align: center; color: inherit; font-size: 14px; }
+.sidebar-item.active::before { content: ''; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px; background: var(--accent); border-radius: 2px; }
+.sidebar-icon { width: auto; text-align: center; color: inherit; font-size: 19px; line-height: 1; }
+.sidebar-label { font-size: 11px; line-height: 1.1; }
 
 .panel-drawer { width: 320px; min-width: 320px; background: var(--panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
 .panel-header { height: 44px; padding: 0 16px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--border); font-size: 14px; font-weight: 600; }
@@ -95,7 +97,7 @@ a { color: var(--text); text-decoration: none; }
 .track-label { width: 140px; min-width: 140px; padding: 8px 12px; background: var(--panel); border-right: 1px solid var(--border); color: var(--text-secondary); font-size: 12px; display: flex; align-items: flex-start; }
 .track-lane { flex: 1; position: relative; background: var(--timeline-bg); min-width: 600px; }
 .track-row:nth-child(even) .track-lane { background: var(--timeline-track-alt); }
-.clip { position: absolute; top: 6px; bottom: 6px; border-radius: var(--radius-clip); border: 1px solid var(--border-strong); background: #2a2a2a; color: var(--text); padding: 6px 8px; font-size: 11px; overflow: hidden; cursor: pointer; }
+.clip { position: absolute; top: 6px; bottom: 6px; border-radius: 8px; border: 1px solid var(--border-strong); background: #2a2a2a; color: var(--text); padding: 6px 8px; font-size: 11px; overflow: hidden; cursor: pointer; }
 .clip.selected { outline: 2px solid #f5f5f5; outline-offset: 0; }
 .clip.video { background: #2f2f2f; }
 .clip.audio { background: #262626; }
@@ -149,13 +151,84 @@ a { color: var(--text); text-decoration: none; }
 .list { display: flex; flex-direction: column; gap: 8px; }
 .list-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; }
 
-/* Responsive */
+/* ---------- Responsive: CapCut-style layout on desktop + phone ---------- */
+
+/* Desktop wide: properties become a right-hand panel next to the preview
+   (CapCut PC layout), preview stays centred. */
+@media (min-width: 1280px) {
+  .center { flex-direction: row; }
+  .preview-area { flex: 1; }
+  .properties-bar {
+    width: 296px; min-width: 296px; height: auto; min-height: 0;
+    border-top: none; border-left: 1px solid var(--border);
+    flex-direction: column; align-items: stretch; justify-content: flex-start;
+    padding: 16px; gap: 12px; overflow-y: auto; font-size: 13px;
+  }
+  .properties-bar .prop { justify-content: space-between; }
+  .properties-bar .prop input { width: 92px; }
+}
+
+/* Tablet / small laptop: icon-only rail, panel floats over the preview. */
 @media (max-width: 1279px) {
   .sidebar { width: 64px; min-width: 64px; }
   .sidebar-label { display: none; }
+  .sidebar-item { height: 48px; }
   .panel-drawer { position: absolute; left: 64px; top: 48px; bottom: 260px; z-index: 20; box-shadow: var(--shadow); }
 }
+
+/* Phone: CapCut mobile layout — preview on top, panel as a sheet under it,
+   timeline in the middle, tool tabs as a bottom bar. */
 @media (max-width: 767px) {
-  .desktop-only-notice { display: flex; }
+  .hide-sm { display: none !important; }
+  .lbl-full { display: none; }
+  .lbl-short { display: inline; }
+
+  .topbar { height: 52px; min-height: 52px; padding: 0 8px; gap: 6px; }
+  .project-name { min-width: 0; flex: 1; font-size: 13px; }
+  .btn { height: 38px; padding: 0 12px; }
+
+  .main { overflow-y: auto; }
+  /* Flatten the workspace so preview / panel / timeline / tab-bar can be
+     reordered like the CapCut phone layout. */
+  .workspace { display: contents; }
+  .center { order: 1; flex: none; }
+  .panel-drawer {
+    order: 2; position: static; width: auto; min-width: 0;
+    max-height: 36vh; max-height: 36dvh;
+    border-right: none; border-top: 1px solid var(--border);
+    box-shadow: none;
+  }
+  .panel-body { padding: 12px; }
+  .timeline { order: 3; flex: none; height: 206px; }
+  .sidebar {
+    order: 4; width: 100%; min-width: 0; flex-direction: row;
+    overflow-x: auto; overflow-y: hidden; border-right: none;
+    border-top: 1px solid var(--border); padding: 6px 4px;
+    position: sticky; bottom: 0; z-index: 30;
+    scrollbar-width: none;
+  }
+  .sidebar::-webkit-scrollbar { display: none; }
+  .sidebar-item { flex: none; width: 68px; height: 58px; border-radius: 12px; }
+  .sidebar-label { display: block; font-size: 10px; }
+  .sidebar-item.active::before { left: 14px; right: 14px; top: auto; bottom: 0; width: auto; height: 3px; }
+
+  .preview-area { flex: none; padding: 8px; gap: 6px; }
+  .preview-wrap { flex: none; height: 32vh; height: 32dvh; }
+  .preview-controls { gap: 8px; padding: 0 2px; }
+  .timecode { min-width: 0; font-size: 11px; }
+  .properties-bar {
+    height: auto; min-height: 48px; padding: 8px 12px; gap: 14px;
+    overflow-x: auto; white-space: nowrap; scrollbar-width: none;
+  }
+  .properties-bar::-webkit-scrollbar { display: none; }
+  .properties-bar input { height: 34px; }
+
+  .timeline-toolbar { overflow-x: auto; scrollbar-width: none; }
+  .timeline-toolbar::-webkit-scrollbar { display: none; }
+  .page { padding: 16px; }
+  .page-header { flex-direction: column; align-items: stretch; gap: 12px; }
+  .grid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
+  .track-row { min-height: 48px; }
+  .track-row.audio { min-height: 42px; }
 }
-.desktop-only-notice { display: none; position: fixed; inset: 48px 0 0 0; background: rgba(14,14,14,0.96); z-index: 50; align-items: center; justify-content: center; padding: 24px; text-align: center; color: var(--text-secondary); }
+.lbl-short { display: none; }
