@@ -179,6 +179,21 @@ class BgRemoveTests(TestCase):
         self.assertEqual(new_asset.metadata.get('source_asset_id'), str(self.asset.id))
 
 
+class TranscriptParsingTests(TestCase):
+    def test_parse_bare_words_array_response(self):
+        from ai.services import _parse_transcript_json
+        out = _parse_transcript_json('[{"start":0.5,"end":1.0,"word":"All"},{"start":1.0,"end":1.5,"word":"right,"}]', '')
+        self.assertEqual([w['word'] for w in out['words']], ['All', 'right,'])
+        self.assertEqual(out['text'], 'All right,')
+
+    def test_parse_object_response(self):
+        from ai.services import _parse_transcript_json
+        out = _parse_transcript_json('{"text":"Hello world","words":[{"start":0,"end":0.5,"word":"Hello"},{"start":0.5,"end":1,"word":"world"}],"language":"en"}', '')
+        self.assertEqual(out['text'], 'Hello world')
+        self.assertEqual(out['language'], 'en')
+        self.assertEqual(len(out['words']), 2)
+
+
 class AutoCutBYOKGateTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username='u5', password='pass12345')

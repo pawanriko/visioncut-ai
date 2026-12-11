@@ -149,6 +149,14 @@ def auto_captions(request):
     provider = str(data.get('provider') or profile.default_transcription_provider or AIProviderKey.PROVIDER_OPENAI).strip().lower()
     key_record = get_user_api_key(request.user, provider)
     if not key_record or not key_record.get_key():
+        # Fall back to any saved transcription-capable key so users do not
+        # have to set profile defaults before the button works.
+        for candidate in (AIProviderKey.PROVIDER_GEMINI, AIProviderKey.PROVIDER_OPENAI, AIProviderKey.PROVIDER_CUSTOM, AIProviderKey.PROVIDER_OPENROUTER):
+            fallback = get_user_api_key(request.user, candidate)
+            if fallback and fallback.get_key():
+                provider, key_record = candidate, fallback
+                break
+    if not key_record or not key_record.get_key():
         return JsonResponse({
             'error': f'Add your {provider} API key in Settings → AI Keys to generate auto captions.',
             'code': 'byok_required',

@@ -164,7 +164,7 @@ def _transcribe_one_chunk(chunk_path: str, *, provider: str, api_key: str, key_r
     if provider == AIProviderKey.PROVIDER_GEMINI:
         # Gemini generateContent with inline audio (for smaller chunks)
         base = (key_record.base_url or 'https://generativelanguage.googleapis.com/v1beta').rstrip('/')
-        use_model = model or 'gemini-2.5-flash'
+        use_model = model or 'gemini-flash-latest'
         url = f'{base}/models/{use_model}:generateContent'
         import base64
         with open(chunk_path, 'rb') as f:
@@ -212,22 +212,48 @@ def _transcribe_one_chunk(chunk_path: str, *, provider: str, api_key: str, key_r
 
 
 def _parse_transcript_json(text_out: str, chunk_path: str) -> dict:
-    try:
-        # extract json object
-        m = re.search(r'\{.*\}', text_out, re.S)
-        obj = json.loads(m.group(0) if m else text_out)
-    except Exception:
-        obj = {'text': text_out, 'words': []}
-    text = obj.get('text') or ''
-    words = []
-    for w in (obj.get('words') or []):
+    obj = None
+    # Models reply in different shapes: {"text":..., "words":[...]} or a bare
+    # words array [...]. Try the widest JSON span first, then a bare array.
+    for pattern in (r'\{.*\}', r'\[.*\]'):
+        m = re.search(pattern, text_out, re.S)
+        if not m:
+            continue
         try:
-            words.append({'start': float(w.get('start',0)), 'end': float(w.get('end', w.get('start',0))), 'word': str(w.get('word') or w.get('text') or '')})
+            obj = json.loads(m.group(0))
+            break
+        except Exception:
+            continue
+    if obj is None:
+        try:
+            obj = json.loads(text_out)
+        except Exception:
+            obj = {'text': text_out, 'words': []}
+    if isinstance(obj, list):
+        raw_words = obj
+        text = ''
+        language = ''
+    elif isinstance(obj, dict):
+        raw_words = obj.get('words') or obj.get('segments') or []
+        text = str(obj.get('text') or obj.get('transcript') or '')
+        language = obj.get('language') or ''
+    else:
+        raw_words = []
+        text = str(obj or text_out)
+        language = ''
+    words = []
+    for w in raw_words:
+        if not isinstance(w, dict):
+            continue
+        try:
+            words.append({'start': float(w.get('start', 0)), 'end': float(w.get('end', w.get('start', 0))), 'word': str(w.get('word') or w.get('text') or '')})
         except Exception:
             pass
+    if not text and words:
+        text = ' '.join(w['word'] for w in words).strip()
     if not words and text:
         words = _approx_words_from_text(text, 0.0, _probe_duration(chunk_path) or 0.0)
-    return {'text': text, 'words': words, 'language': obj.get('language') or ''}
+    return {'text': text, 'words': words, 'language': language}
 
 
 def _approx_words_from_text(text: str, start: float, end: float):
@@ -374,7 +400,7 @@ def _call_llm(*, provider: str, api_key: str, key_record: AIProviderKey, model: 
     provider = (provider or '').lower()
     if provider == AIProviderKey.PROVIDER_GEMINI:
         base = (key_record.base_url or 'https://generativelanguage.googleapis.com/v1beta').rstrip('/')
-        use_model = model or 'gemini-2.5-flash'
+        use_model = model or 'gemini-flash-latest'
         url = f'{base}/models/{use_model}:generateContent'
         body = {
             'contents': [{'parts': [{'text': prompt}]}],
