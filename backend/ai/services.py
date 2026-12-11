@@ -164,7 +164,7 @@ def _transcribe_one_chunk(chunk_path: str, *, provider: str, api_key: str, key_r
     if provider == AIProviderKey.PROVIDER_GEMINI:
         # Gemini generateContent with inline audio (for smaller chunks)
         base = (key_record.base_url or 'https://generativelanguage.googleapis.com/v1beta').rstrip('/')
-        use_model = model or 'gemini-2.0-flash'
+        use_model = model or 'gemini-2.5-flash'
         url = f'{base}/models/{use_model}:generateContent'
         import base64
         with open(chunk_path, 'rb') as f:
@@ -374,7 +374,7 @@ def _call_llm(*, provider: str, api_key: str, key_record: AIProviderKey, model: 
     provider = (provider or '').lower()
     if provider == AIProviderKey.PROVIDER_GEMINI:
         base = (key_record.base_url or 'https://generativelanguage.googleapis.com/v1beta').rstrip('/')
-        use_model = model or 'gemini-2.0-flash'
+        use_model = model or 'gemini-2.5-flash'
         url = f'{base}/models/{use_model}:generateContent'
         body = {
             'contents': [{'parts': [{'text': prompt}]}],
@@ -391,7 +391,7 @@ def _call_llm(*, provider: str, api_key: str, key_record: AIProviderKey, model: 
         use_model = model or 'gpt-4o-mini'
     elif provider == AIProviderKey.PROVIDER_OPENROUTER:
         base = (key_record.base_url or 'https://openrouter.ai/api/v1').rstrip('/')
-        use_model = model or 'google/gemini-2.0-flash-001'
+        use_model = model or 'meta/muse-ember-1.1:free'
     else:
         base = (key_record.base_url or '').rstrip('/')
         use_model = model or 'gpt-4o-mini'
