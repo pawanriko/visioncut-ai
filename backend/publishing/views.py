@@ -1,7 +1,5 @@
 ﻿from __future__ import annotations
 import json
-from datetime import datetime
-from pathlib import Path
 
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
@@ -10,12 +8,11 @@ from django.shortcuts import get_object_or_404
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from projects.models import Project, Asset
-from projects.storage import download_to_path
 from .models import PublishJob
 from .youtube import (
     youtube_oauth_configured, build_oauth_flow, save_user_youtube_credentials,
     get_connected_channel_for_user, get_youtube_service_for_user,
-    build_request_body, upload_video_resumable, parse_publish_at, uploads_today_count,
+    uploads_today_count,
 )
 
 
@@ -167,53 +164,24 @@ def youtube_upload(request):
         tags=tags,
         privacy=privacy,
         contains_synthetic_media=contains_synthetic,
-        metadata={'publish_at_raw': publish_at},
+        metadata={
+            'publish_at_raw': publish_at,
+            'category_id': str(data.get('category_id') or '22'),
+            'max_per_day': max_per_day,
+        },
     )
 
-    # Run upload synchronously for now (small/simple). A Celery task can be added.
-    job.state = PublishJob.STATE_UPLOADING
-    job.save(update_fields=['state', 'updated_at'])
-    tmp = None
+    # Uploads can be large and slow, so they run on the Celery worker. The
+    # client polls the job detail endpoint for state/remote_url/error.
     try:
-        service = get_youtube_service_for_user(request.user)
-        if service is None:
-            raise RuntimeError('YouTube connection not available.')
+        from .tasks import run_publish_job
+        run_publish_job.delay(str(job.id))
+    except Exception:
+        # No broker reachable (local dev): run the same task off-request in a
+        # daemon thread instead of blocking or silently dropping the upload.
+        import threading
+        from .tasks import run_publish_job as _run_publish_job
+        threading.Thread(target=lambda: _run_publish_job(str(job.id)), daemon=True).start()
 
-        import tempfile, os
-        fd, tmp = tempfile.mkstemp(suffix=Path(asset.name).suffix or '.mp4')
-        os.close(fd)
-        download_to_path(asset.storage_key, tmp)
-
-        meta = {
-            'title': title,
-            'description': description,
-            'tags': ';'.join(tags) if isinstance(tags, list) else str(tags),
-            'privacy': privacy,
-            'publish_at': publish_at,
-            'containsSyntheticMedia': contains_synthetic,
-            'categoryId': data.get('category_id') or '22',
-        }
-        body = build_request_body(asset.name, meta)
-        video_id = upload_video_resumable(service, Path(tmp), body)
-        job.state = PublishJob.STATE_DONE
-        job.remote_id = video_id
-        job.remote_url = f'https://youtu.be/{video_id}'
-        job.error = ''
-        # store normalized publishAt if present
-        if body.get('status', {}).get('publishAt'):
-            try:
-                job.publish_at = datetime.fromisoformat(body['status']['publishAt'])
-            except Exception:
-                pass
-        job.save()
-    except Exception as exc:
-        job.state = PublishJob.STATE_FAILED
-        job.error = str(exc)[:1000]
-        job.save(update_fields=['state', 'error', 'updated_at'])
-        return JsonResponse({'job': _job_payload(job), 'error': job.error}, status=400)
-    finally:
-        if tmp:
-            try: os.remove(tmp)
-            except Exception: pass
-
+    job.refresh_from_db()
     return JsonResponse({'job': _job_payload(job)}, status=201)
