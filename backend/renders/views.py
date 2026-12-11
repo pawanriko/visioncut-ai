@@ -55,7 +55,10 @@ def render_jobs(request):
         return JsonResponse({'error': 'project_id is required.'}, status=400)
     project = get_object_or_404(Project, id=project_id, owner=request.user)
     edl = data.get('edl') if isinstance(data.get('edl'), dict) else project.edl
-    duration = float(data.get('duration_seconds') or edl.get('duration_seconds') or project.duration_seconds or 0)
+    try:
+        duration = float(data.get('duration_seconds') or edl.get('duration_seconds') or project.duration_seconds or 0)
+    except (TypeError, ValueError):
+        return JsonResponse({'error': 'duration_seconds must be a number.'}, status=400)
     resolution = (data.get('resolution') or '1080p').strip()
     aspect_ratio = (data.get('aspect_ratio') or project.aspect_ratio).strip()
 

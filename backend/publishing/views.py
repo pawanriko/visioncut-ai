@@ -139,7 +139,10 @@ def youtube_upload(request):
         return JsonResponse({'error': 'Connect your YouTube channel first.', 'code': 'youtube_not_connected'}, status=403)
 
     # daily cap (ported): default 3, max 5
-    max_per_day = min(5, max(1, int(data.get('max_per_day') or 3)))
+    try:
+        max_per_day = min(5, max(1, int(data.get('max_per_day') or 3)))
+    except (TypeError, ValueError):
+        return JsonResponse({'error': 'max_per_day must be an integer.'}, status=400)
     done_today = uploads_today_count(request.user)
     if done_today >= max_per_day:
         return JsonResponse({'error': f'Daily upload cap reached ({done_today}/{max_per_day}). Remaining clips stay queued for tomorrow.', 'code': 'daily_cap'}, status=429)

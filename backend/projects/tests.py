@@ -206,3 +206,17 @@ class AssetStorageKeyTests(TestCase):
         }, content_type='application/json')
         self.assertEqual(res.status_code, 201)
 
+
+class InputValidationTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username='u10', password='pass12345')
+        self.client = Client()
+        self.client.login(username='u10', password='pass12345')
+        self.project = Project.objects.create(owner=self.user, name='PV', edl={'tracks': []})
+
+    def test_autosave_non_integer_version_is_400_not_500(self):
+        res = self.client.post(f'/api/projects/{self.project.id}/autosave/', data={
+            'edl': {'tracks': []}, 'edl_version': 'not-a-number',
+        }, content_type='application/json')
+        self.assertEqual(res.status_code, 400)
+

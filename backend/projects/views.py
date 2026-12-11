@@ -210,7 +210,11 @@ def project_autosave(request, project_id):
         return JsonResponse({'error': 'edl must be an object.'}, status=400)
     # optimistic concurrency: if client sends a version, require match
     client_version = data.get('edl_version')
-    if client_version is not None and int(client_version) != p.edl_version:
+    try:
+        client_version = int(client_version) if client_version is not None else None
+    except (TypeError, ValueError):
+        return JsonResponse({'error': 'edl_version must be an integer.'}, status=400)
+    if client_version is not None and client_version != p.edl_version:
         return JsonResponse({'error': 'Version conflict. Reload the project.', 'current_version': p.edl_version}, status=409)
     p.edl = edl
     p.edl_version = p.edl_version + 1
@@ -245,7 +249,10 @@ def upload_url(request):
     data = _json(request)
     filename = (data.get('filename') or 'upload.bin').strip()
     content_type = (data.get('content_type') or 'application/octet-stream').strip()
-    size_bytes = int(data.get('size_bytes') or 0)
+    try:
+        size_bytes = int(data.get('size_bytes') or 0)
+    except (TypeError, ValueError):
+        return JsonResponse({'error': 'size_bytes must be an integer.'}, status=400)
     kind = (data.get('kind') or 'asset').strip()  # asset|image|audio|video
     if size_bytes > settings.MAX_UPLOAD_BYTES:
         return JsonResponse({'error': f'File is too large. Limit is {settings.MAX_UPLOAD_BYTES} bytes.', 'limit_bytes': settings.MAX_UPLOAD_BYTES}, status=400)
@@ -287,6 +294,14 @@ def assets_list_create(request):
     # anything else would let one user claim another user's storage object.
     if storage_key and not storage_key.startswith(f'uploads/{request.user.id}/'):
         return JsonResponse({'error': 'Invalid storage_key.'}, status=400)
+    try:
+        size_bytes = int(data.get('size_bytes') or 0)
+        duration_seconds = float(data.get('duration_seconds') or 0)
+        width = int(data.get('width') or 0)
+        height = int(data.get('height') or 0)
+        fps = float(data.get('fps') or 0)
+    except (TypeError, ValueError):
+        return JsonResponse({'error': 'Numeric asset fields must be numbers.'}, status=400)
     a = Asset.objects.create(
         owner=request.user,
         project=project,
@@ -295,11 +310,11 @@ def assets_list_create(request):
         name=name,
         storage_key=storage_key,
         content_type=(data.get('content_type') or '').strip(),
-        size_bytes=int(data.get('size_bytes') or 0),
-        duration_seconds=float(data.get('duration_seconds') or 0),
-        width=int(data.get('width') or 0),
-        height=int(data.get('height') or 0),
-        fps=float(data.get('fps') or 0),
+        size_bytes=size_bytes,
+        duration_seconds=duration_seconds,
+        width=width,
+        height=height,
+        fps=fps,
         source_url=(data.get('source_url') or '').strip(),
         youtube_video_id=(data.get('youtube_video_id') or '').strip(),
         youtube_channel_id=(data.get('youtube_channel_id') or '').strip(),
