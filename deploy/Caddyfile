@@ -1,0 +1,35 @@
+# VisionCut AI — Caddy reverse proxy + static frontend.
+# VISIONCUT_DOMAIN comes from deploy/.env.production (see env.example).
+# Localhost (no domain yet) works too: Caddy uses its internal CA.
+
+{$VISIONCUT_DOMAIN:localhost} {
+	encode zstd gzip
+
+	# Django API + admin + WhiteNoise static files
+	handle /api/* {
+		reverse_proxy web:8000
+	}
+	handle /admin/* {
+		reverse_proxy web:8000
+	}
+	handle /static/* {
+		reverse_proxy web:8000
+	}
+
+	# SPA frontend (frontend/dist, built by deploy.sh)
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}

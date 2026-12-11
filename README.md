@@ -84,6 +84,15 @@ Prerequisites for the APK step: JDK 17+ (`JAVA_HOME` set) and the Android SDK
 Add the shell origin `https://localhost` to the backend's
 `CORS_ALLOWED_ORIGINS` and `CSRF_TRUSTED_ORIGINS` for the deployed API.
 
+### Deploy (free, single VM)
+
+A complete Docker deployment (web + Celery worker + Redis + Caddy HTTPS +
+built frontend) for Oracle Cloud Always Free or any VPS lives in `deploy/`
+(`docker-compose.yml`, `Caddyfile`, `deploy.sh`). Step-by-step guide:
+[`DEPLOY-ORACLE.md`](DEPLOY-ORACLE.md). In short: clone on the VM, run
+`bash deploy/deploy.sh`, fill `deploy/.env.production` (Neon `DATABASE_URL`,
+R2 keys, secrets), run it again.
+
 ## Environment variables
 
 See `.env.example` — every key is listed with an empty value. Infrastructure keys (Django secret, database, Redis, R2, YouTube OAuth client) are env-only. End-user AI keys are never env vars: they are entered in Settings → AI Keys and stored encrypted in the database.
