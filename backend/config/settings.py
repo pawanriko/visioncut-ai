@@ -105,6 +105,11 @@ CSRF_COOKIE_SAMESITE = 'Lax'
 if os.environ.get('SECURE_PROXY_SSL_HEADER') == '1':
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
 
+# Production (DEBUG=0): cookies only over HTTPS.
+if not DEBUG:
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [
         'rest_framework.authentication.SessionAuthentication',

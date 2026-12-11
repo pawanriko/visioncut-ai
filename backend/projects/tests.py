@@ -170,6 +170,60 @@ class RenderEndpointGateTests(TestCase):
         self.assertIn('paid feature', data.get('error', '').lower())
 
 
+class HealthEndpointTests(TestCase):
+    def test_health_ok(self):
+        res = self.client.get('/health/')
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.json().get('ok'))
+
+
+class AutoCaptionsTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username='u7', password='pass12345')
+        self.client = Client()
+        self.client.login(username='u7', password='pass12345')
+        self.project = Project.objects.create(owner=self.user, name='P6')
+        self.asset = Asset.objects.create(owner=self.user, project=self.project, type=Asset.TYPE_VIDEO, name='v.mp4', storage_key='uploads/7/v.mp4')
+
+    def test_auto_captions_requires_byok_key(self):
+        res = self.client.post('/api/ai/captions/', data={
+            'project_id': str(self.project.id), 'asset_id': str(self.asset.id),
+        }, content_type='application/json')
+        self.assertEqual(res.status_code, 402)
+        self.assertEqual(res.json().get('code'), 'byok_required')
+
+    def test_auto_captions_returns_caption_lines(self):
+        from accounts.models import AIProviderKey
+        key = AIProviderKey.objects.create(user=self.user, provider='openai')
+        key.set_key('sk-test-key-1234')
+        key.save()
+
+        def fake_download(storage_key, dest):
+            with open(dest, 'wb') as f:
+                f.write(b'fake-video-bytes')
+            return dest
+
+        transcript = {
+            'text': 'Hello world again',
+            'language': 'en',
+            'words': [
+                {'start': 0.0, 'end': 0.5, 'word': 'Hello'},
+                {'start': 0.5, 'end': 1.0, 'word': 'world'},
+                {'start': 1.1, 'end': 1.6, 'word': 'again'},
+            ],
+        }
+        with patch('ai.views.download_to_path', side_effect=fake_download), \
+             patch('ai.services.transcribe_media', return_value=transcript):
+            res = self.client.post('/api/ai/captions/', data={
+                'project_id': str(self.project.id), 'asset_id': str(self.asset.id),
+            }, content_type='application/json')
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertEqual(data.get('asset_id'), str(self.asset.id))
+        texts = ' '.join(c['text'] for c in data.get('captions', []))
+        self.assertIn('Hello world again', texts)
+
+
 
 class LocalMediaTraversalTests(TestCase):
     def setUp(self):
