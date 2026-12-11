@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
-import { api } from '../api/client'
+import { api, apiUrl } from '../api/client'
 import { useEditorStore } from '../editor/store'
 import { drawClipToCanvas } from '../editor/render'
 
@@ -72,8 +72,8 @@ export default function ExportPage() {
       })
       let res: Response
       if (String(up.upload_url).startsWith('/api/projects/local-upload/')) {
-        const csrf = await (await fetch('/api/accounts/csrf/', { credentials: 'include' })).json()
-        res = await fetch(up.upload_url, {
+        const csrf = await (await fetch(apiUrl('/api/accounts/csrf/'), { credentials: 'include' })).json()
+        res = await fetch(apiUrl(up.upload_url), {
           method: 'PUT',
           headers: { 'Content-Type': contentType, 'X-CSRFToken': csrf.csrfToken },
           credentials: 'include',

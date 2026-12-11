@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { api } from '../api/client'
+import { api, apiUrl } from '../api/client'
 import type { Clip, EditorState, ProjectAsset, Track } from './types'
 import { cloneEdl, computeDuration, defaultEdl, normalizeEdl, uid, normalizeClip } from './utils'
 
@@ -77,7 +77,7 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
     // hydrate asset URLs from server (presigned/local URLs may change)
     try {
       const ar = await api<{assets:any[]}>(`/api/projects/assets/?project_id=${projectId}`)
-      const assets = (ar.assets || []).map((a:any)=>({id:a.id,type:a.type,name:a.name,url:a.url,storage_key:a.storage_key,duration_seconds:a.duration_seconds,width:a.width,height:a.height}))
+      const assets = (ar.assets || []).map((a:any)=>({id:a.id,type:a.type,name:a.name,url:apiUrl(a.url||''),storage_key:a.storage_key,duration_seconds:a.duration_seconds,width:a.width,height:a.height}))
       edl = hydrateAssetUrls(edl, assets)
     } catch {}
     set({ projectId, edl, edlVersion: data.project.edl_version || 1, selectedClipId: null, playhead: 0, playing: false, history: { past: [], future: [] }, saveStatus: 'saved' })

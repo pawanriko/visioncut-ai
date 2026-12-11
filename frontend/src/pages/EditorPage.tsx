@@ -4,7 +4,7 @@ import { useEditorStore } from '../editor/store'
 import { formatTimecode } from '../lib/time'
 import type { Clip } from '../editor/types'
 import { uid, normalizeClip } from '../editor/utils'
-import { api } from '../api/client'
+import { api, apiUrl } from '../api/client'
 import { TEMPLATES } from '../assets/templates'
 import { drawClipToCanvas } from '../editor/render'
 
@@ -48,7 +48,7 @@ export default function EditorPage() {
       loadProject(projectId),
       api<{assets:any[]}>(`/api/projects/assets/?project_id=${projectId}`).then(r => {
         const st = useEditorStore.getState()
-        const assets = r.assets.map((a:any)=>({id:a.id,type:a.type,name:a.name,url:a.url,storage_key:a.storage_key,duration_seconds:a.duration_seconds,width:a.width,height:a.height}))
+        const assets = r.assets.map((a:any)=>({id:a.id,type:a.type,name:a.name,url:apiUrl(a.url||''),storage_key:a.storage_key,duration_seconds:a.duration_seconds,width:a.width,height:a.height}))
         const edl2 = { ...st.edl, assets }
         const byId = new Map(assets.map((a:any)=>[a.id,a]))
         const byKey = new Map(assets.map((a:any)=>[a.storage_key,a]))
@@ -227,8 +227,8 @@ export default function EditorPage() {
       setErr('')
       const up = await api<any>('/api/projects/upload-url/', { method:'POST', body: JSON.stringify({ filename: file.name, content_type: file.type || 'application/octet-stream', size_bytes: file.size, kind }) })
       if (up.upload_url.startsWith('/api/projects/local-upload/')) {
-        const csrf = await (await fetch('/api/accounts/csrf/',{credentials:'include'})).json()
-        const res = await fetch(up.upload_url, { method:'PUT', headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-CSRFToken': csrf.csrfToken }, credentials:'include', body: file })
+        const csrf = await (await fetch(apiUrl('/api/accounts/csrf/'),{credentials:'include'})).json()
+        const res = await fetch(apiUrl(up.upload_url), { method:'PUT', headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-CSRFToken': csrf.csrfToken }, credentials:'include', body: file })
         if (!res.ok) throw new Error('Upload failed')
       } else {
         const res = await fetch(up.upload_url, { method:'PUT', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file })

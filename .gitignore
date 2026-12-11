@@ -19,6 +19,8 @@ dist/
 .env
 .env.*
 !.env.example
+!.env.mobile.example
+!.env.desktop.example
 *.pem
 *.key
 client_secret*.json
