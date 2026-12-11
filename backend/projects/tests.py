@@ -220,3 +220,6 @@ class InputValidationTests(TestCase):
         }, content_type='application/json')
         self.assertEqual(res.status_code, 400)
 
+    def test_unlisted_omits_publish_at(self):
+        body = build_request_body('clip.mp4', {'title': 'T', 'privacy': 'unlisted', 'containsSyntheticMedia': True})
+        self.assertNotIn('publishAt', body['status'])

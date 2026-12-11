@@ -394,7 +394,8 @@ def build_request_body(file_name: str, meta: dict[str, str]) -> dict:
         'containsSyntheticMedia': bool(meta.get('containsSyntheticMedia', True)),
         'selfDeclaredMadeForKids': False,
     }
-    if privacy in ('private', 'unlisted'):
+    # YouTube only accepts publishAt on private videos (scheduled publish).
+    if privacy == 'private':
         status['publishAt'] = publish_at
 
     body = {
