@@ -68,3 +68,11 @@
         sync: false
       - key: BYOK_ENCRYPTION_SECRET
         sync: false
+      - key: R2_PUBLIC_BASE_URL
+        sync: false
+      - key: YOUTUBE_CLIENT_ID
+        sync: false
+      - key: YOUTUBE_CLIENT_SECRET
+        sync: false
+      - key: YOUTUBE_REDIRECT_URI
+        sync: false
