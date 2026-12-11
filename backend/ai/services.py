@@ -774,3 +774,72 @@ def build_caption_lines(words, *, max_chars: int = 28, max_duration: float = 2.2
             flush()
     flush()
     return lines
+
+
+# ----------------------------- Voiceover (TTS) -----------------------------
+
+def synthesize_speech(text: str, *, provider: str, key_record: AIProviderKey, voice: str = '', model: str = '') -> bytes:
+    """Synthesize speech with the user's own BYOK key. Returns MP3 bytes.
+
+    Supports ElevenLabs and OpenAI-compatible speech endpoints. The key is
+    only ever sent to the provider the user chose; nothing is logged.
+    """
+    clean_text = str(text or '').strip()
+    if not clean_text:
+        raise RuntimeError('Voiceover text is required.')
+    if len(clean_text) > 5000:
+        raise RuntimeError('Voiceover text is too long. Split it into shorter clips.')
+
+    api_key = key_record.get_key()
+    if not api_key:
+        raise RuntimeError('No API key saved for the selected voiceover provider.')
+    provider = (provider or '').strip().lower()
+    requested_model = str(model or '').strip()
+
+    if provider == AIProviderKey.PROVIDER_ELEVENLABS:
+        voice_id = str(voice or '').strip()
+        if not voice_id:
+            raise RuntimeError('Enter an ElevenLabs voice ID for voiceover generation.')
+        base = (key_record.base_url or 'https://api.elevenlabs.io/v1').rstrip('/')
+        use_model = requested_model or str(key_record.model_name or '').strip()
+        if not use_model or 'transcribe' in use_model.lower():
+            use_model = 'eleven_multilingual_v2'
+        from urllib.parse import quote
+        url = f'{base}/text-to-speech/{quote(voice_id, safe="")}'
+        headers = {'xi-api-key': api_key, 'Accept': 'audio/mpeg', 'Content-Type': 'application/json'}
+        body = {
+            'text': clean_text,
+            'model_id': use_model,
+            'output_format': 'mp3_44100_128',
+            'voice_settings': {'stability': 0.5, 'similarity_boost': 0.75},
+        }
+        r = requests.post(url, headers=headers, json=body, timeout=180)
+        if r.status_code >= 400:
+            raise RuntimeError(f'Voiceover failed (HTTP {r.status_code}): {_safe_err(r)}')
+        if not r.content:
+            raise RuntimeError('Voiceover provider returned no audio.')
+        return r.content
+
+    if provider in (AIProviderKey.PROVIDER_OPENAI, AIProviderKey.PROVIDER_CUSTOM):
+        base = (key_record.base_url or 'https://api.openai.com/v1').rstrip('/')
+        if provider == AIProviderKey.PROVIDER_CUSTOM and not base:
+            raise RuntimeError('Custom provider base URL is required for voiceover generation.')
+        use_model = requested_model or str(key_record.model_name or '').strip()
+        if not use_model or 'transcribe' in use_model.lower():
+            use_model = 'gpt-4o-mini-tts'
+        url = f'{base}/audio/speech'
+        headers = {'Authorization': f'Bearer {api_key}', 'Content-Type': 'application/json'}
+        body = {
+            'model': use_model,
+            'input': clean_text,
+            'voice': str(voice or '').strip() or 'alloy',
+            'response_format': 'mp3',
+        }
+        r = requests.post(url, headers=headers, json=body, timeout=180)
+        if r.status_code >= 400:
+            raise RuntimeError(f'Voiceover failed (HTTP {r.status_code}): {_safe_err(r)}')
+        if not r.content:
+            raise RuntimeError('Voiceover provider returned no audio.')
+        return r.content
+
+    raise RuntimeError('Voiceover supports ElevenLabs or an OpenAI-compatible speech provider. Add that key in Settings first.')
