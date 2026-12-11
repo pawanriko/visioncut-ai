@@ -1,4 +1,4 @@
-﻿"""Django settings for ai-video-editor backend."""
+﻿"""Django settings for VisionCut AI backend."""
 from __future__ import annotations
 import os
 from pathlib import Path
