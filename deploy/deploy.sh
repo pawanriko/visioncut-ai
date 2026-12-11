@@ -2,7 +2,7 @@
 # VisionCut AI — one-command deploy/update on a fresh Ubuntu VM
 # (Oracle Cloud Always Free or any VPS). Safe to re-run for updates.
 #
-#   git clone <repo> && cd ai-video-editor && bash deploy/deploy.sh
+#   git clone <repo> && cd visioncut-ai && bash deploy/deploy.sh
 #
 set -euo pipefail
 
