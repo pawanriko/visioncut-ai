@@ -101,6 +101,38 @@ export function easeOutBounce(p: number): number {
   return n1 * (x -= 2.625 / d1) * x + 0.984375
 }
 
+/** Speed multiplier curve for a clip at local progress 0..1 (speed ramps). */
+export function speedCurveAt(clip: Clip, progress: number): number {
+  const p = clamp01(progress)
+  switch ((clip.speedMode || 'constant').toLowerCase()) {
+    case 'ramp-in': return 0.5 + 1.5 * p * p
+    case 'ramp-out': return 2 - 1.5 * (1 - Math.pow(1 - p, 2))
+    case 'slow-fast': {
+      const t = clamp01((p - 0.35) / 0.2)
+      const smooth = t * t * (3 - 2 * t)
+      return 0.4 + 1.4 * smooth
+    }
+    default: return 1
+  }
+}
+
+/** Source time (seconds) for a clip-local time, integrating the speed curve. */
+export function sourceTimeAt(clip: Clip, localTime: number): number {
+  const baseSpeed = clip.speed && clip.speed > 0 ? clip.speed : 1
+  const dur = Math.max(0.0001, clip.end - clip.start)
+  const local = Math.max(0, Math.min(localTime, dur))
+  const steps = 100
+  let integral = 0
+  const step = local / steps
+  for (let i = 0; i < steps; i++) {
+    const mid = (i + 0.5) * step
+    integral += speedCurveAt(clip, mid / dur) * step
+  }
+  const t = (clip.sourceStart || 0) + integral * baseSpeed
+  const maxSrc = clip.sourceEnd ?? ((clip.sourceStart || 0) + (clip.end - clip.start) * baseSpeed)
+  return Math.min(maxSrc, t)
+}
+
 export function transitionAlpha(clip: Clip, localTime: number, clipDuration: number): number {
   const t = (clip.transition || 'cut').toLowerCase()
   const d = Math.max(0, Math.min(clipDuration / 2, Number(clip.transitionDuration ?? 0.5)))

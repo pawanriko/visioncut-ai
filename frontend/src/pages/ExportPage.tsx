@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { api, apiUrl } from '../api/client'
 import { useEditorStore } from '../editor/store'
 import { drawClipToCanvas } from '../editor/render'
+import { sourceTimeAt, speedCurveAt } from '../editor/renderUtils'
 
 type Job = { id:string; state:string; progress_pct:number; eta_seconds:number|null; error:string; download_url:string }
 
@@ -269,6 +270,12 @@ async function renderMixedAudio(clips: AnyClip[], mediaMap: Map<string, any>, du
           gain.gain.exponentialRampToValueAtTime(0.0001, endT)
         }
       }
+      if (clipDur > 0 && (c.speedMode || 'constant') !== 'constant') {
+        const pts = 24
+        const curve = new Float32Array(pts)
+        for (let i = 0; i < pts; i++) curve[i] = speed * speedCurveAt(c, i / (pts - 1))
+        src.playbackRate.setValueCurveAtTime(curve, start, clipDur)
+      }
       if (clipDur > 0) src.start(start, offset, Math.max(0.01, clipDur * speed))
     } catch (e) {
       console.warn('Audio clip decode failed', c.name, e)
@@ -415,9 +422,7 @@ async function drawFrame(ctx: CanvasRenderingContext2D, clips: any[], mediaMap: 
     if (c.type === 'video') {
       const el = mediaMap.get(c.id) as HTMLVideoElement | undefined
       if (el) {
-        const speed = c.speed && c.speed > 0 ? c.speed : 1
-        const maxSrc = (c.sourceEnd ?? ((c.sourceStart || 0) + (c.end - c.start) * speed))
-        const srcTime = Math.min(maxSrc, (c.sourceStart || 0) + local * speed)
+        const srcTime = sourceTimeAt(c, local)
         await seekVideo(el, srcTime)
         drawClipToCanvas(ctx, c, el, w, h, local, { backgroundMode })
       }

@@ -166,6 +166,9 @@ class PreparedClip:
     temperature: float = 0.0
     fade_in: float = 0.0
     fade_out: float = 0.0
+    chroma_key: bool = False
+    chroma_color: str = '#00ff00'
+    chroma_similarity: float = 0.35
     track_muted: bool = False
     track_solo: bool = False
     track_hidden: bool = False
@@ -250,6 +253,9 @@ def _normalise_clips(edl: dict) -> list[PreparedClip]:
                 transition_duration=max(0.0, _num(_first(raw, 'transitionDuration', 'transition_duration'), 0.5)),
                 fade_in=max(0.0, _num(_first(raw, 'fadeIn', 'fade_in'), 0.0)),
                 fade_out=max(0.0, _num(_first(raw, 'fadeOut', 'fade_out'), 0.0)),
+                chroma_key=bool(_first(raw, 'chromaKey', 'chroma_key')),
+                chroma_color=str(_first(raw, 'chromaColor', 'chroma_color') or '#00ff00'),
+                chroma_similarity=_clamp(_num(_first(raw, 'chromaSimilarity', 'chroma_similarity'), 0.35), 0.02, 1.0),
                 track_muted=bool(track.get('muted')),
                 track_solo=bool(track.get('solo')),
                 track_hidden=bool(track.get('hidden')),
@@ -542,6 +548,11 @@ def _visual_chain(clip: PreparedClip, label: str, canvas_w: int, canvas_h: int, 
     filters.append('setsar=1')
     filters.extend(_color_filters(clip.filter_name, clip.filter_intensity))
     filters.extend(_adjustment_filter(clip))
+    if clip.chroma_key:
+        # FFmpeg chromakey (masks are browser-only for now; speed-ramp
+        # presets use the constant base speed on the server).
+        color = str(clip.chroma_color or '#00ff00').lstrip('#')
+        filters.append(f"chromakey=color=0x{color}:similarity={_fmt(clip.chroma_similarity)}:blend=0.12")
 
     # Rotate BEFORE any keyframed scale: a per-frame size change downstream
     # of rotate makes FFmpeg abort ("Frame size changed without filter graph

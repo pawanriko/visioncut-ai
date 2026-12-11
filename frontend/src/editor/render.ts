@@ -75,9 +75,32 @@ export function drawClipToCanvas(ctx: CanvasRenderingContext2D, clip: Clip, medi
         ctx.rect(-dw/2, -dh/2, dw * Math.max(0.001, edge), dh)
         ctx.clip()
       }
-      ctx.filter = filterToCanvas(clip.filter, clip.filterIntensity ?? 100, clip)
-      ctx.drawImage(mediaEl as any, -dw/2, -dh/2, dw, dh)
-      ctx.filter = 'none'
+      // Shape masks (rect / circle / diagonal linear reveal).
+      const maskType = (clip.maskType || 'none').toLowerCase()
+      if (maskType !== 'none') {
+        const ms = Math.max(0.02, Math.min(1, (clip.maskSize ?? 80) / 100))
+        ctx.beginPath()
+        if (maskType === 'circle') {
+          ctx.ellipse(0, 0, (dw * ms) / 2, (dh * ms) / 2, 0, 0, Math.PI * 2)
+        } else if (maskType === 'linear') {
+          const x1 = -dw / 2 + dw * ms
+          ctx.moveTo(-dw / 2, -dh / 2)
+          ctx.lineTo(x1, -dh / 2)
+          ctx.lineTo(x1 - dh * 0.35, dh / 2)
+          ctx.lineTo(-dw / 2, dh / 2)
+          ctx.closePath()
+        } else {
+          ctx.rect((-dw * ms) / 2, (-dh * ms) / 2, dw * ms, dh * ms)
+        }
+        ctx.clip()
+      }
+      const filterStr = filterToCanvas(clip.filter, clip.filterIntensity ?? 100, clip)
+      const drawnChroma = clip.chromaKey ? drawWithChromaKey(ctx, mediaEl as any, dw, dh, clip, filterStr) : false
+      if (!drawnChroma) {
+        ctx.filter = filterStr
+        ctx.drawImage(mediaEl as any, -dw/2, -dh/2, dw, dh)
+        ctx.filter = 'none'
+      }
       ctx.restore()
     }
   } else if (clip.type === 'text' || clip.type === 'caption' || clip.type === 'sticker') {
@@ -117,6 +140,37 @@ export function drawClipToCanvas(ctx: CanvasRenderingContext2D, clip: Clip, medi
     }
   }
   ctx.restore()
+}
+
+const chromaTmp: HTMLCanvasElement | null = typeof document !== 'undefined' ? document.createElement('canvas') : null
+
+function drawWithChromaKey(ctx: CanvasRenderingContext2D, mediaEl: any, dw: number, dh: number, clip: Clip, filterStr: string): boolean {
+  if (!chromaTmp) return false
+  const tw = Math.max(2, Math.round(dw)), th = Math.max(2, Math.round(dh))
+  if (chromaTmp.width !== tw) chromaTmp.width = tw
+  if (chromaTmp.height !== th) chromaTmp.height = th
+  const cctx = chromaTmp.getContext('2d', { willReadFrequently: true })
+  if (!cctx) return false
+  cctx.clearRect(0, 0, tw, th)
+  cctx.filter = filterStr
+  cctx.drawImage(mediaEl, 0, 0, tw, th)
+  cctx.filter = 'none'
+  let img: ImageData
+  try { img = cctx.getImageData(0, 0, tw, th) } catch { return false }
+  const hex = (clip.chromaColor || '#00ff00').replace('#', '')
+  const kr = parseInt(hex.slice(0, 2) || '00', 16), kg = parseInt(hex.slice(2, 4) || 'ff', 16), kb = parseInt(hex.slice(4, 6) || '00', 16)
+  const sim = Math.max(0.02, Math.min(1, clip.chromaSimilarity ?? 0.35))
+  const inner = sim * 180, outer = sim * 320 + 40
+  const data = img.data
+  for (let i = 0; i < data.length; i += 4) {
+    const dr = data[i] - kr, dg = data[i + 1] - kg, db = data[i + 2] - kb
+    const dist = Math.sqrt(dr * dr + dg * dg + db * db)
+    if (dist < inner) data[i + 3] = 0
+    else if (dist < outer) data[i + 3] = Math.round(data[i + 3] * (dist - inner) / (outer - inner))
+  }
+  cctx.putImageData(img, 0, 0)
+  ctx.drawImage(chromaTmp, -dw / 2, -dh / 2, dw, dh)
+  return true
 }
 
 function hash01(n: number): number {

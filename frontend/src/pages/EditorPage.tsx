@@ -7,6 +7,7 @@ import { uid, normalizeClip, cloneEdl } from '../editor/utils'
 import { api, apiUrl } from '../api/client'
 import { TEMPLATES } from '../assets/templates'
 import { drawClipToCanvas } from '../editor/render'
+import { sourceTimeAt, speedCurveAt } from '../editor/renderUtils'
 import { synthSfx, SFX_LIST, type SfxName } from '../editor/sfx'
 
 const SIDEBAR = [
@@ -116,9 +117,7 @@ export default function EditorPage() {
       if (c.type === 'video') {
         const el = mediaCache.current.get(c.id) as HTMLVideoElement | undefined
         if (el) {
-          const speed = c.speed && c.speed > 0 ? c.speed : 1
-          const maxSrc = (c.sourceEnd ?? ((c.sourceStart || 0) + (c.end - c.start) * speed))
-          const srcTime = Math.min(maxSrc, (c.sourceStart || 0) + local * speed)
+          const srcTime = sourceTimeAt(c, local)
           if (Math.abs(el.currentTime - srcTime) > 0.25) { try { el.currentTime = Math.max(0, srcTime) } catch {} }
           if (playingRef.current) { el.play().catch(() => {}) } else { el.pause() }
           drawClipToCanvas(ctx, c, el, w, h, local, { backgroundMode: edlNow.backgroundMode || 'black' })
@@ -268,8 +267,7 @@ export default function EditorPage() {
       const t = playhead
       if (t >= c.start && t < c.end) {
         const speed = c.speed && c.speed > 0 ? c.speed : 1
-        const maxSrc = (c.sourceEnd ?? ((c.sourceStart || 0) + (c.end - c.start) * speed))
-        const srcTime = Math.min(maxSrc, (c.sourceStart || 0) + (t - c.start) * speed)
+        const srcTime = sourceTimeAt(c, t - c.start)
         if (Math.abs(el.currentTime - srcTime) > 0.25) { try { el.currentTime = Math.max(0, srcTime) } catch {} }
         const localT = t - c.start
         const fadeMul = Math.min(
@@ -277,7 +275,7 @@ export default function EditorPage() {
           (c.fadeOut ?? 0) > 0 ? (c.end - t) / (c.fadeOut as number) : 1,
         )
         el.volume = Math.max(0, Math.min(1, (c.volume ?? 1) * Math.max(0, Math.min(1, fadeMul))))
-        el.playbackRate = speed
+        el.playbackRate = speed * speedCurveAt(c, (t - c.start) / Math.max(0.001, c.end - c.start))
         if (playing) el.play().catch(()=>{}); else el.pause()
       } else { try { el.pause() } catch {} }
     }
@@ -897,6 +895,18 @@ function EffectsPanel({ selected, onChange, onAddKeyframe, onClearKeyframes }: a
       <div className="field"><label>Scale</label><input type="number" step={0.1} value={selected?.scale ?? 1} onChange={e=>selected && onChange(selected.id,{scale:Number(e.target.value)})} disabled={!selected} /></div>
       <div className="field"><label>Rotation (deg)</label><input type="number" step={1} value={selected?.rotation ?? 0} onChange={e=>selected && onChange(selected.id,{rotation:Number(e.target.value)})} disabled={!selected} /></div>
       <div className="field"><label>Blend mode</label><select value={selected?.blendMode || 'source-over'} onChange={e=>selected && onChange(selected.id,{blendMode:e.target.value})} disabled={!selected}>{[['source-over','Normal'],['multiply','Multiply'],['screen','Screen'],['overlay','Overlay'],['soft-light','Soft light'],['hard-light','Hard light'],['difference','Difference']].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></div>
+      <div className="divider" />
+      <div className="section-title" style={{fontSize:13}}>Speed ramp</div>
+      <div className="field"><label>Mode</label><select value={selected?.speedMode || 'constant'} onChange={e=>selected && onChange(selected.id,{speedMode:e.target.value})} disabled={!selected}>{[['constant','Constant'],['ramp-in','Ramp up'],['ramp-out','Ramp down'],['slow-fast','Slow → Fast']].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></div>
+      <div className="divider" />
+      <div className="section-title" style={{fontSize:13}}>Chroma key (green screen)</div>
+      <label className="row" style={{gap:8}}><input type="checkbox" checked={Boolean(selected?.chromaKey)} onChange={e=>selected && onChange(selected.id,{chromaKey:e.target.checked})} disabled={!selected} style={{height:16,width:16}} /><span style={{fontSize:12}}>Enable chroma key</span></label>
+      <div className="field"><label>Key color</label><input value={selected?.chromaColor || '#00ff00'} onChange={e=>selected && onChange(selected.id,{chromaColor:e.target.value})} disabled={!selected} /></div>
+      <div className="field"><label>Similarity ({selected?.chromaSimilarity ?? 0.35})</label><input type="range" min={0.05} max={1} step={0.05} value={selected?.chromaSimilarity ?? 0.35} onChange={e=>selected && onChange(selected.id,{chromaSimilarity:Number(e.target.value)})} disabled={!selected} /></div>
+      <div className="divider" />
+      <div className="section-title" style={{fontSize:13}}>Mask</div>
+      <div className="field"><label>Shape</label><select value={selected?.maskType || 'none'} onChange={e=>selected && onChange(selected.id,{maskType:e.target.value})} disabled={!selected}>{[['none','None'],['rect','Rectangle'],['circle','Circle'],['linear','Linear wipe']].map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></div>
+      <div className="field"><label>Mask size ({selected?.maskSize ?? 80}%)</label><input type="range" min={10} max={100} value={selected?.maskSize ?? 80} onChange={e=>selected && onChange(selected.id,{maskSize:Number(e.target.value)})} disabled={!selected} /></div>
       <div className="divider" />
       <div className="muted" style={{fontSize:12}}>Keyframes: move playhead, set transform, then add keyframe.</div>
       <div className="row"><button className="btn btn-secondary" onClick={onAddKeyframe} disabled={!selected}>Add keyframe</button><button className="btn btn-ghost" onClick={onClearKeyframes} disabled={!selected}>Clear</button></div>

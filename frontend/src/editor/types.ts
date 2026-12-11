@@ -55,6 +55,15 @@ export type Clip = {
   textAnimationDuration?: number
   // VFX overlay clips (type === 'effect')
   effectName?: string
+  // chroma key (green screen)
+  chromaKey?: boolean
+  chromaColor?: string
+  chromaSimilarity?: number
+  // shape mask applied to the clip image
+  maskType?: string
+  maskSize?: number
+  // speed ramp preset curve (multiplies base speed over the clip)
+  speedMode?: string
   // keyframes (time is seconds relative to clip start)
   keyframes?: { t: number; x?: number; y?: number; scale?: number; opacity?: number; rotation?: number }[]
 }
