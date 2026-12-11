@@ -37,10 +37,12 @@ export default function EditorPage() {
   const [loading, setLoading] = useState(true)
   const [drag, setDrag] = useState<{clipId:string; mode:'move'|'trimStart'|'trimEnd'; startX:number; origStart:number; origEnd:number; origSourceStart:number} | null>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const scopeRef = useRef<HTMLCanvasElement>(null)
   const mediaCache = useRef<Map<string, HTMLVideoElement | HTMLImageElement>>(new Map())
   const waveformCache = useRef<Map<string, number[]>>(new Map())
   const thumbCache = useRef<Map<string, string>>(new Map())
   const [snapOn, setSnapOn] = useState(true)
+  const [showScopes, setShowScopes] = useState(false)
   const [shuttle, setShuttle] = useState(0)
   const [showShortcuts, setShowShortcuts] = useState(false)
   const [thumbTick, setThumbTick] = useState(0)
@@ -104,6 +106,46 @@ export default function EditorPage() {
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
   }, [playing, shuttle, setPlayhead, setPlaying])
+
+  // Live RGB histogram scopes (DaVinci-style), sampled from the preview canvas.
+  useEffect(() => {
+    if (!showScopes) return
+    const drawScopes = () => {
+      const src = canvasRef.current, sc = scopeRef.current
+      if (!src || !sc || !src.width) return
+      const c2 = sc.getContext('2d')
+      if (!c2) return
+      const tmp = document.createElement('canvas'); tmp.width = 160; tmp.height = 90
+      const tctx = tmp.getContext('2d', { willReadFrequently: true })
+      if (!tctx) return
+      tctx.drawImage(src, 0, 0, 160, 90)
+      let data: Uint8ClampedArray
+      try { data = tctx.getImageData(0, 0, 160, 90).data } catch { return }
+      const bins: number[][] = [new Array(48).fill(0), new Array(48).fill(0), new Array(48).fill(0)]
+      for (let i = 0; i < data.length; i += 16) {
+        bins[0][data[i] >> 3]++; bins[1][data[i + 1] >> 3]++; bins[2][data[i + 2] >> 3]++
+      }
+      const W = sc.width, H = sc.height
+      c2.fillStyle = 'rgba(12,12,12,0.9)'; c2.fillRect(0, 0, W, H)
+      const colors = ['rgba(255,90,90,0.75)', 'rgba(90,255,130,0.55)', 'rgba(90,150,255,0.55)']
+      const labels = ['R', 'G', 'B']
+      const bh = (H - 18) / 3, bw = W / 48
+      bins.forEach((arr, ch) => {
+        const max = Math.max(1, ...arr)
+        c2.fillStyle = colors[ch]
+        const yBase = 10 + ch * bh
+        arr.forEach((v, i) => {
+          const hgt = (v / max) * (bh - 4)
+          c2.fillRect(i * bw, yBase + (bh - 4) - hgt, Math.max(1, bw - 0.5), hgt)
+        })
+        c2.fillStyle = '#d4d4d4'; c2.font = 'bold 9px Inter, sans-serif'
+        c2.fillText(labels[ch], 4, yBase + 9)
+      })
+    }
+    drawScopes()
+    const id = setInterval(drawScopes, 450)
+    return () => clearInterval(id)
+  }, [showScopes, playhead, playing, edl])
 
   useEffect(() => {
     const clips = edl.tracks.flatMap(t => t.clips)
@@ -428,11 +470,15 @@ export default function EditorPage() {
                 <div style={{aspectRatio: edl.aspect_ratio === '9:16' ? '9/16' : edl.aspect_ratio === '1:1' ? '1/1' : '16/9', height: '100%', maxHeight:'100%', maxWidth:'100%', position:'relative', background:'#000'}}>
                   <canvas ref={canvasRef} style={{width:'100%',height:'100%',objectFit:'contain', background:'#000', display:'block'}} />
                 </div>
+                {showScopes && (
+                  <canvas ref={scopeRef} width={192} height={120} style={{position:'absolute', right:10, bottom:10, width:192, height:120, borderRadius:8, border:'1px solid #2a2a2a', background:'rgba(12,12,12,0.9)', zIndex:6}} />
+                )}
               </div>
               <div className="preview-controls">
                 <button className="btn btn-ghost" onClick={()=>{ setShuttle(0); setPlaying(!playing) }}>{playing?'Pause':'Play'}</button>
                 <input className="seek" type="range" min={0} max={Math.max(edl.duration_seconds, 1)} step={0.01} value={playhead} onChange={e=>setPlayhead(Number(e.target.value))} />
                 <span className="timecode">{formatTimecode(playhead)} / {formatTimecode(edl.duration_seconds || 0)}</span>
+                <button className={`btn btn-ghost${showScopes ? ' toggle-on' : ''}`} onClick={()=>setShowScopes(!showScopes)} title="Live RGB histogram scopes">Scopes</button>
                 <select value={edl.aspect_ratio} onChange={e=>{
                   const r = e.target.value as any
                   const dims = r==='9:16'?{w:1080,h:1920}:r==='1:1'?{w:1080,h:1080}:{w:1920,h:1080}
@@ -699,7 +745,14 @@ function FiltersPanel({ selected, onChange }: any) {
       {adj('brightness','Brightness')}
       {adj('contrast','Contrast')}
       {adj('saturation','Saturation')}
-      <button className="btn btn-ghost" onClick={()=>selected && onChange(selected.id,{brightness:0,contrast:0,saturation:0})} disabled={!selected}>Reset adjustments</button>
+      <div className="divider" />
+      <div className="section-title" style={{fontSize:13}}>Color wheels</div>
+      <div className="muted" style={{fontSize:12}}>Lift shadows · Gamma midtones · Gain highlights (DaVinci-style primaries)</div>
+      {adj('lift','Lift')}
+      {adj('gamma','Gamma')}
+      {adj('gain','Gain')}
+      {adj('temperature','Temperature')}
+      <button className="btn btn-ghost" onClick={()=>selected && onChange(selected.id,{brightness:0,contrast:0,saturation:0,lift:0,gamma:0,gain:0,temperature:0})} disabled={!selected}>Reset adjustments</button>
     </div>
   )
 }

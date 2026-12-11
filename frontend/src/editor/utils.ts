@@ -80,6 +80,7 @@ export function normalizeClip(c: any, track='V1'): Clip {
     color: c?.color || '#f5f5f5', background: c?.background || 'transparent',
     filter: c?.filter || 'none', filterIntensity: Number(c?.filterIntensity ?? c?.filter_intensity ?? 100),
     brightness: Number(c?.brightness ?? 0), contrast: Number(c?.contrast ?? 0), saturation: Number(c?.saturation ?? 0),
+    lift: Number(c?.lift ?? 0), gamma: Number(c?.gamma ?? 0), gain: Number(c?.gain ?? 0), temperature: Number(c?.temperature ?? 0),
     transition: c?.transition || 'cut', transitionDuration: Number(c?.transitionDuration ?? c?.transition_duration ?? 0.5),
     textAnimation: c?.textAnimation || c?.text_animation || 'none', textAnimationDuration: Number(c?.textAnimationDuration ?? c?.text_animation_duration ?? 0.6),
     effectName: c?.effectName || c?.effect_name || '',

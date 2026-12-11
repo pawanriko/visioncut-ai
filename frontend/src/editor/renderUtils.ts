@@ -37,7 +37,7 @@ function pick(k: any) {
 function def(v:any, d:number){ return v==null?d:Number(v) }
 function lerp(a:number,b:number,p:number){ return a + (b-a)*p }
 
-export function filterToCanvas(filter?: string, intensity: number = 100, adj?: { brightness?: number; contrast?: number; saturation?: number }): string {
+export function filterToCanvas(filter?: string, intensity: number = 100, adj?: { brightness?: number; contrast?: number; saturation?: number; lift?: number; gamma?: number; gain?: number; temperature?: number }): string {
   const amt = Math.max(0, Math.min(100, intensity)) / 100
   let base = 'none'
   switch ((filter||'none').toLowerCase()) {
@@ -60,10 +60,19 @@ export function filterToCanvas(filter?: string, intensity: number = 100, adj?: {
   }
   const parts: string[] = []
   if (base !== 'none') parts.push(base)
-  const b = Number(adj?.brightness ?? 0), c = Number(adj?.contrast ?? 0), s = Number(adj?.saturation ?? 0)
+  // Color wheels combine into effective brightness/contrast/saturation:
+  // lift raises shadows/brightness, gamma shifts midtone contrast, gain
+  // lifts highlights + colour intensity (browser approximation of wheels).
+  const lift = Number(adj?.lift ?? 0), gamma = Number(adj?.gamma ?? 0), gainW = Number(adj?.gain ?? 0)
+  const b = Number(adj?.brightness ?? 0) + lift * 0.5 + gainW * 0.2
+  const c = Number(adj?.contrast ?? 0) - gamma * 0.35 + gainW * 0.1
+  const s = Number(adj?.saturation ?? 0) + gainW * 0.3
   if (b) parts.push(`brightness(${1 + b / 100})`)
   if (c) parts.push(`contrast(${1 + c / 100})`)
   if (s) parts.push(`saturate(${1 + s / 100})`)
+  const temp = Number(adj?.temperature ?? 0)
+  if (temp > 0) parts.push(`sepia(${temp * 0.004})`, `saturate(${1 + temp * 0.002})`)
+  else if (temp < 0) parts.push(`hue-rotate(${temp * 0.15}deg)`, `saturate(${1 + temp * 0.001})`)
   return parts.length ? parts.join(' ') : 'none'
 }
 

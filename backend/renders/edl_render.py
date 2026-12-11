@@ -160,6 +160,10 @@ class PreparedClip:
     brightness: float = 0.0
     contrast_adj: float = 0.0
     saturation_adj: float = 0.0
+    lift: float = 0.0
+    gamma_wheel: float = 0.0
+    gain_wheel: float = 0.0
+    temperature: float = 0.0
     fade_in: float = 0.0
     fade_out: float = 0.0
     text_animation: str = 'none'
@@ -235,6 +239,10 @@ def _normalise_clips(edl: dict) -> list[PreparedClip]:
                 brightness=_clamp(_num(raw.get('brightness'), 0.0), -100.0, 100.0),
                 contrast_adj=_clamp(_num(raw.get('contrast'), 0.0), -100.0, 100.0),
                 saturation_adj=_clamp(_num(raw.get('saturation'), 0.0), -100.0, 100.0),
+                lift=_clamp(_num(raw.get('lift'), 0.0), -100.0, 100.0),
+                gamma_wheel=_clamp(_num(raw.get('gamma'), 0.0), -100.0, 100.0),
+                gain_wheel=_clamp(_num(raw.get('gain'), 0.0), -100.0, 100.0),
+                temperature=_clamp(_num(raw.get('temperature'), 0.0), -100.0, 100.0),
                 transition=str(raw.get('transition') or 'cut').lower(),
                 transition_duration=max(0.0, _num(_first(raw, 'transitionDuration', 'transition_duration'), 0.5)),
                 fade_in=max(0.0, _num(_first(raw, 'fadeIn', 'fade_in'), 0.0)),
@@ -467,12 +475,27 @@ def _color_filters(name: str, intensity: float) -> list[str]:
 
 
 def _adjustment_filter(clip) -> list[str]:
-    b = float(getattr(clip, 'brightness', 0.0) or 0.0)
-    c = float(getattr(clip, 'contrast_adj', 0.0) or 0.0)
-    s = float(getattr(clip, 'saturation_adj', 0.0) or 0.0)
-    if not (b or c or s):
-        return []
-    return [f"eq=brightness={b / 100:.4f}:contrast={1 + c / 100:.4f}:saturation={1 + s / 100:.4f}"]
+    b0 = float(getattr(clip, 'brightness', 0.0) or 0.0)
+    c0 = float(getattr(clip, 'contrast_adj', 0.0) or 0.0)
+    s0 = float(getattr(clip, 'saturation_adj', 0.0) or 0.0)
+    lift = float(getattr(clip, 'lift', 0.0) or 0.0)
+    gamma_w = float(getattr(clip, 'gamma_wheel', 0.0) or 0.0)
+    gain_w = float(getattr(clip, 'gain_wheel', 0.0) or 0.0)
+    temp = float(getattr(clip, 'temperature', 0.0) or 0.0)
+    # Same wheel combination as the browser renderer (renderUtils).
+    b = b0 + lift * 0.5 + gain_w * 0.2
+    c = c0 - gamma_w * 0.35 + gain_w * 0.1
+    s = s0 + gain_w * 0.3
+    out: list[str] = []
+    if b or c or s:
+        out.append(f"eq=brightness={b / 100:.4f}:contrast={1 + c / 100:.4f}:saturation={1 + s / 100:.4f}")
+    if temp > 0:
+        out.append(f"sepia=intensity={temp * 0.004:.4f}")
+        out.append(f"eq=saturation={1 + temp * 0.002:.4f}")
+    elif temp < 0:
+        out.append(f"hue=h={temp * 0.15:.4f}")
+        out.append(f"eq=saturation={1 + temp * 0.001:.4f}")
+    return out
 
 
 def _fit_dimensions(src_w: int, src_h: int, canvas_w: int, canvas_h: int, fit_to_canvas: bool = True) -> tuple[int, int]:

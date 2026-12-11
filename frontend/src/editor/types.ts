@@ -43,6 +43,11 @@ export type Clip = {
   brightness?: number
   contrast?: number
   saturation?: number
+  // DaVinci-style color wheels (-100..100)
+  lift?: number
+  gamma?: number
+  gain?: number
+  temperature?: number
   transition?: string
   transitionDuration?: number
   // text/caption entrance animation
