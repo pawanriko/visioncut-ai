@@ -105,7 +105,11 @@ a { color: var(--text); text-decoration: none; }
 .ruler { height: 24px; background: #111; border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 2; margin-left: 140px; }
 .track-row { display: flex; min-height: 56px; border-bottom: 1px solid var(--border); }
 .track-row.audio { min-height: 48px; }
-.track-label { width: 140px; min-width: 140px; padding: 8px 12px; background: var(--panel); border-right: 1px solid var(--border); color: var(--text-secondary); font-size: 12px; display: flex; align-items: flex-start; }
+.track-label { width: 140px; min-width: 140px; padding: 8px 12px; background: var(--panel); border-right: 1px solid var(--border); color: var(--text-secondary); font-size: 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.track-tools { display: flex; gap: 4px; }
+.track-tool { min-width: 22px; height: 22px; padding: 0 5px; border: 1px solid var(--border-strong); border-radius: 5px; font-size: 10px; line-height: 1; color: var(--text-secondary); background: transparent; }
+.track-tool:hover { color: var(--text); background: var(--panel-raised); }
+.track-tool.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 700; }
 .track-lane { flex: 1; position: relative; background: var(--timeline-bg); min-width: 600px; }
 .track-row:nth-child(even) .track-lane { background: var(--timeline-track-alt); }
 .clip { position: absolute; top: 6px; bottom: 6px; border-radius: 8px; border: 1px solid var(--border-strong); background: #2a2a2a; color: var(--text); padding: 6px 8px; font-size: 11px; overflow: hidden; cursor: pointer; }

@@ -138,6 +138,14 @@ export default function ExportPage() {
 
         <div className="card" style={{padding:20, marginBottom:20}}>
           <div className="stack">
+            <div className="field"><label>Deliver preset</label>
+              <div className="row" style={{flexWrap:'wrap'}}>
+                <button className="btn btn-secondary" onClick={()=>{setAspect('16:9'); setResolution('1080p'); setQuality('high')}}>YouTube 1080p</button>
+                <button className="btn btn-secondary" onClick={()=>{setAspect('9:16'); setResolution('1080p'); setQuality('high')}}>Shorts / TikTok 9:16</button>
+                <button className="btn btn-secondary" onClick={()=>{setAspect('1:1'); setResolution('1080p'); setQuality('high')}}>Instagram 1:1</button>
+                <button className="btn btn-secondary" onClick={()=>{setAspect('16:9'); setResolution('4k'); setQuality('high')}}>YouTube 4K</button>
+              </div>
+            </div>
             <div className="field"><label>Format</label><select value="mp4" disabled><option value="mp4">MP4</option></select></div>
             <div className="field"><label>Resolution</label><select value={resolution} onChange={e=>setResolution(e.target.value as any)}><option value="1080p">1080p</option><option value="720p">720p</option><option value="4k">4K</option></select></div>
             <div className="field"><label>Aspect ratio</label><select value={aspect} onChange={e=>setAspect(e.target.value as any)}><option value="16:9">16:9</option><option value="9:16">9:16</option><option value="1:1">1:1</option></select></div>
@@ -180,7 +188,8 @@ export default function ExportPage() {
 type AnyClip = any
 
 async function renderInBrowser(edl: any, width: number, height: number, onProgress:(p:number)=>void, isCanceled:()=>boolean, quality:'high'|'medium'): Promise<Blob> {
-  const clips: AnyClip[] = (edl.tracks || []).flatMap((t:any) => (t.clips||[]).map((c:any)=>({ ...c, trackKind: t.kind })))
+  const clips: AnyClip[] = (edl.tracks || []).flatMap((t:any) => (t.clips||[]).map((c:any)=>({ ...c, trackKind: t.kind, trackId: t.id })))
+  const hiddenTracks = new Set((edl.tracks || []).filter((t:any) => t.hidden).map((t:any) => t.id))
   const duration = Math.max(0.1, edl.duration_seconds || 0)
   const fps = 30
   const totalFrames = Math.max(1, Math.floor(duration * fps))
@@ -208,21 +217,23 @@ async function renderInBrowser(edl: any, width: number, height: number, onProgre
   const ctx = canvas.getContext('2d')!
 
   let mixedAudio: AudioBuffer | null = null
-  try { mixedAudio = await renderMixedAudio(clips, mediaMap, duration) } catch (e) { console.warn('Audio mix failed, exporting video-only', e) }
+  try { mixedAudio = await renderMixedAudio(clips, mediaMap, duration, edl) } catch (e) { console.warn('Audio mix failed, exporting video-only', e) }
 
   const hasWebCodecs = typeof (window as any).VideoEncoder !== 'undefined'
   if (hasWebCodecs) {
     try {
-      return await renderWithWebCodecs({ canvas, ctx, clips, mediaMap, duration, fps, totalFrames, width, height, onProgress, isCanceled, mixedAudio, quality, backgroundMode: edl.backgroundMode || 'black' })
+      return await renderWithWebCodecs({ canvas, ctx, clips, mediaMap, duration, fps, totalFrames, width, height, onProgress, isCanceled, mixedAudio, quality, backgroundMode: edl.backgroundMode || 'black', hiddenTracks })
     } catch (e) {
       console.warn('WebCodecs export failed, falling back to MediaRecorder', e)
     }
   }
-  return await renderWithMediaRecorder({ canvas, ctx, clips, mediaMap, duration, fps, totalFrames, width, height, onProgress, isCanceled, mixedAudio, quality, backgroundMode: edl.backgroundMode || 'black' })
+  return await renderWithMediaRecorder({ canvas, ctx, clips, mediaMap, duration, fps, totalFrames, width, height, onProgress, isCanceled, mixedAudio, quality, backgroundMode: edl.backgroundMode || 'black', hiddenTracks })
 }
 
-async function renderMixedAudio(clips: AnyClip[], mediaMap: Map<string, any>, duration: number): Promise<AudioBuffer | null> {
-  const audioClips = clips.filter(c => (c.type === 'audio' || c.type === 'video') && c.src)
+async function renderMixedAudio(clips: AnyClip[], mediaMap: Map<string, any>, duration: number, edl?: any): Promise<AudioBuffer | null> {
+  const mutedIds = new Set((edl?.tracks || []).filter((t:any) => t.muted).map((t:any) => t.id))
+  const soloAudioIds = new Set((edl?.tracks || []).filter((t:any) => t.kind === 'audio' && t.solo).map((t:any) => t.id))
+  const audioClips = clips.filter(c => (c.type === 'audio' || c.type === 'video') && c.src && !mutedIds.has(c.trackId) && !(c.type === 'audio' && soloAudioIds.size > 0 && !soloAudioIds.has(c.trackId)))
   if (audioClips.length === 0) return null
   const sampleRate = 44100
   const length = Math.max(1, Math.ceil(duration * sampleRate))
@@ -335,7 +346,7 @@ async function renderWithWebCodecs(opts: any): Promise<Blob> {
   for (let i = 0; i < totalFrames; i++) {
     if (isCanceled()) { try { videoEncoder.close() } catch {}; throw new Error('canceled') }
     const t = i / fps
-    await drawFrame(ctx, clips, mediaMap, t, width, height, opts.backgroundMode || 'black')
+    await drawFrame(ctx, clips, mediaMap, t, width, height, opts.backgroundMode || 'black', opts.hiddenTracks)
     const frame = new (window as any).VideoFrame(canvas, { timestamp: i * frameDurationUs, duration: frameDurationUs })
     videoEncoder.encode(frame, { keyFrame: i % (fps * 2) === 0 })
     frame.close()
@@ -382,7 +393,7 @@ async function renderWithMediaRecorder(opts: any): Promise<Blob> {
   for (let i = 0; i < totalFrames; i++) {
     if (isCanceled()) { try { rec.stop() } catch {}; if (liveCtx) try{liveCtx.close()}catch{}; throw new Error('canceled') }
     const t = i / fps
-    await drawFrame(ctx, clips, mediaMap, t, width, height, opts.backgroundMode || 'black')
+    await drawFrame(ctx, clips, mediaMap, t, width, height, opts.backgroundMode || 'black', opts.hiddenTracks)
     if (i % 5 === 0) onProgress(Math.round((i / totalFrames) * 100))
     await sleep(1000 / fps)
   }
@@ -393,9 +404,9 @@ async function renderWithMediaRecorder(opts: any): Promise<Blob> {
   return await done
 }
 
-async function drawFrame(ctx: CanvasRenderingContext2D, clips: any[], mediaMap: Map<string, any>, t: number, w: number, h: number, backgroundMode = 'black') {
+async function drawFrame(ctx: CanvasRenderingContext2D, clips: any[], mediaMap: Map<string, any>, t: number, w: number, h: number, backgroundMode = 'black', hiddenTracks?: Set<string>) {
   ctx.save(); ctx.fillStyle = '#000'; ctx.fillRect(0,0,w,h); ctx.restore()
-  const ordered = clips.filter(c => t >= c.start && t < c.end).sort((a,b)=> (a.track==='V2'?2:1)-(b.track==='V2'?2:1))
+  const ordered = clips.filter(c => t >= c.start && t < c.end && !(hiddenTracks?.has(c.trackId || c.track))).sort((a,b)=> (a.track==='V2'?2:1)-(b.track==='V2'?2:1))
   for (const c of ordered) {
     const local = (t - c.start)
     if (c.type === 'video') {

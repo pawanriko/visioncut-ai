@@ -51,6 +51,7 @@ function normalizeTrack(t: any): Track {
     id: String(t?.id || uid('trk')),
     kind: t?.kind === 'audio' ? 'audio' : 'video',
     label: String(t?.label || t?.id || 'Track'),
+    muted: Boolean(t?.muted), solo: Boolean(t?.solo), hidden: Boolean(t?.hidden),
     clips: Array.isArray(t?.clips) ? t.clips.map((c: any) => normalizeClip(c, String(t?.id||'V1'))) : [],
   }
 }

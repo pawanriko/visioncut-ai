@@ -166,6 +166,9 @@ class PreparedClip:
     temperature: float = 0.0
     fade_in: float = 0.0
     fade_out: float = 0.0
+    track_muted: bool = False
+    track_solo: bool = False
+    track_hidden: bool = False
     text_animation: str = 'none'
     text_animation_duration: float = 0.6
     transition: str = 'cut'
@@ -247,6 +250,9 @@ def _normalise_clips(edl: dict) -> list[PreparedClip]:
                 transition_duration=max(0.0, _num(_first(raw, 'transitionDuration', 'transition_duration'), 0.5)),
                 fade_in=max(0.0, _num(_first(raw, 'fadeIn', 'fade_in'), 0.0)),
                 fade_out=max(0.0, _num(_first(raw, 'fadeOut', 'fade_out'), 0.0)),
+                track_muted=bool(track.get('muted')),
+                track_solo=bool(track.get('solo')),
+                track_hidden=bool(track.get('hidden')),
                 text_animation=str(_first(raw, 'textAnimation', 'text_animation') or 'none').lower(),
                 text_animation_duration=max(0.05, _num(_first(raw, 'textAnimationDuration', 'text_animation_duration'), 0.6)),
                 keyframes=keyframes,
@@ -712,7 +718,7 @@ class RenderPlan:
 
 
 def _visual_clips_in_order(clips: list[PreparedClip]) -> list[PreparedClip]:
-    visual = [c for c in clips if c.type != 'audio']
+    visual = [c for c in clips if c.type != 'audio' and not c.track_hidden]
     # EDL track list is top-to-bottom (V2 then V1); composite bottom-to-top.
     visual.sort(key=lambda c: (-c.track_index, c.start, c.clip_index))
     return visual
@@ -771,7 +777,7 @@ def build_render_plan(job, edl: dict, clips: list[PreparedClip], canvas_w: int, 
         if clip.type == 'video':
             clip.input_index = append_input(['-ss', _fmt(clip.source_start), '-t', _fmt(clip.source_span)], clip.local_path)
             visual_inputs.append(clip)
-            if clip.has_audio:
+            if clip.has_audio and not clip.track_muted:
                 audio_clips.append(clip)
         elif clip.type == 'image':
             clip.input_index = append_input(['-loop', '1', '-framerate', str(fps), '-t', _fmt(clip.duration)], clip.local_path)
@@ -788,7 +794,9 @@ def build_render_plan(job, edl: dict, clips: list[PreparedClip], canvas_w: int, 
         if not clip.has_audio:
             raise RuntimeError(f'Audio clip "{clip.raw.get("name") or clip.type}" has no audio stream.')
         clip.input_index = append_input(['-ss', _fmt(clip.source_start), '-t', _fmt(clip.source_span)], clip.local_path)
-        audio_clips.append(clip)
+        solo_audio_tracks = {c.track_id for c in audio_only if c.track_solo}
+        if not clip.track_muted and not (solo_audio_tracks and clip.track_id not in solo_audio_tracks):
+            audio_clips.append(clip)
 
     background = _ffmpeg_color(edl.get('background'), '0x000000')
     filters: list[str] = [

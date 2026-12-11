@@ -183,8 +183,9 @@ export default function EditorPage() {
     ctx.fillStyle = '#000'
     ctx.fillRect(0,0,w,h)
     const t = playhead
+    const hiddenIds = new Set(edl.tracks.filter(tr => tr.hidden).map(tr => tr.id))
     const clips = edl.tracks.flatMap(tr => tr.clips.map(c => ({...c, trackKind: tr.kind} as any)))
-    const ordered = clips.filter(c => t >= c.start && t < c.end).sort((a:any,b:any)=> (a.track==='V2'?2:1)-(b.track==='V2'?2:1))
+    const ordered = clips.filter(c => t >= c.start && t < c.end && !hiddenIds.has(c.track)).sort((a:any,b:any)=> (a.track==='V2'?2:1)-(b.track==='V2'?2:1))
     for (const c of ordered) {
       const local = t - c.start
       if (c.type === 'video') {
@@ -216,10 +217,13 @@ export default function EditorPage() {
   }, [edl, playhead, playing, thumbTick])
 
   useEffect(() => {
+    const mutedIds = new Set(edl.tracks.filter(tr => tr.muted).map(tr => tr.id))
+    const soloIds = new Set(edl.tracks.filter(tr => tr.kind === 'audio' && tr.solo).map(tr => tr.id))
     for (const c of edl.tracks.flatMap(tr=>tr.clips)) {
       if (c.type !== 'audio') continue
       const el = mediaCache.current.get(c.id) as HTMLVideoElement | undefined
       if (!el) continue
+      if (mutedIds.has(c.track) || (soloIds.size > 0 && !soloIds.has(c.track))) { try { el.pause() } catch {} continue }
       const t = playhead
       if (t >= c.start && t < c.end) {
         const speed = c.speed && c.speed > 0 ? c.speed : 1
@@ -348,6 +352,15 @@ export default function EditorPage() {
     const start = edl.duration_seconds || 0
     const dur = kind === 'image' ? 5 : Math.max(1, asset.duration_seconds || 5)
     addClip(tId, normalizeClip({ id: uid('clip'), type: kind, track: tId, name: asset.name, start, end: start + dur, sourceStart: 0, sourceEnd: dur, assetId: asset.id, storageKey: asset.storage_key, src: asset.url, x:0,y:0,scale:1,opacity:1,rotation:0,speed:1,volume:1 }, tId))
+  }
+
+  function toggleTrackFlag(trackId: string, key: 'muted' | 'solo' | 'hidden') {
+    const st = useEditorStore.getState()
+    const next = cloneEdl(st.edl)
+    const track = next.tracks.find(t => t.id === trackId)
+    if (!track) return
+    ;(track as any)[key] = !(track as any)[key]
+    st.applyEdl(next)
   }
 
   function addMarkerAtPlayhead() {
@@ -549,7 +562,17 @@ export default function EditorPage() {
             </div>
             {edl.tracks.map(track => (
               <div key={track.id} className={`track-row ${track.kind==='audio'?'audio':''}`}>
-                <div className="track-label">{track.label}</div>
+                <div className="track-label">
+                  <span>{track.label}</span>
+                  <div className="track-tools">
+                    {track.kind === 'audio' ? (<>
+                      <button className={`track-tool${track.muted ? ' on' : ''}`} title="Mute track" onClick={e=>{e.stopPropagation(); toggleTrackFlag(track.id,'muted')}}>M</button>
+                      <button className={`track-tool${track.solo ? ' on' : ''}`} title="Solo track" onClick={e=>{e.stopPropagation(); toggleTrackFlag(track.id,'solo')}}>S</button>
+                    </>) : (
+                      <button className={`track-tool${track.hidden ? ' on' : ''}`} title="Hide/show track" onClick={e=>{e.stopPropagation(); toggleTrackFlag(track.id,'hidden')}}>👁</button>
+                    )}
+                  </div>
+                </div>
                 <div className="track-lane" style={{width: Math.max(800, (edl.duration_seconds+30)*zoom)}}>
                   {track.clips.map(clip => {
                     const thumb = thumbCache.current.get(clip.assetId || clip.id)

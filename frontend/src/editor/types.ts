@@ -59,7 +59,7 @@ export type Clip = {
   keyframes?: { t: number; x?: number; y?: number; scale?: number; opacity?: number; rotation?: number }[]
 }
 
-export type Track = { id: string; kind: TrackKind; label: string; clips: Clip[] }
+export type Track = { id: string; kind: TrackKind; label: string; clips: Clip[]; muted?: boolean; solo?: boolean; hidden?: boolean }
 
 export type ProjectAsset = {
   id: string
