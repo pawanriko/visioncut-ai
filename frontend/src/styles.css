@@ -105,7 +105,10 @@ a { color: var(--text); text-decoration: none; }
 .clip-handle.left { left:0; border-right:1px solid rgba(255,255,255,0.12); }
 .clip-handle.right { right:0; border-left:1px solid rgba(255,255,255,0.12); }
 .clip-handle:hover { background: rgba(255,255,255,0.2); }
-.playhead-line { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--playhead); z-index: 5; pointer-events: none; margin-left: 140px; }
+/* Inline `left` already includes the 140px track-label offset (see
+   EditorPage playhead-line style + onTimelineClick) — no margin here,
+   otherwise the pin sits one label-width ahead of the actual time. */
+.playhead-line { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--playhead); z-index: 5; pointer-events: none; }
 
 /* Screens */
 .page { min-height: 100%; padding: 24px; }
