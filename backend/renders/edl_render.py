@@ -157,6 +157,9 @@ class PreparedClip:
     rotation: float = 0.0
     filter_name: str = 'none'
     filter_intensity: float = 100.0
+    brightness: float = 0.0
+    contrast_adj: float = 0.0
+    saturation_adj: float = 0.0
     transition: str = 'cut'
     transition_duration: float = 0.5
     keyframes: list = field(default_factory=list)
@@ -225,6 +228,9 @@ def _normalise_clips(edl: dict) -> list[PreparedClip]:
                 rotation=_num(raw.get('rotation'), 0.0),
                 filter_name=str(raw.get('filter') or 'none'),
                 filter_intensity=_clamp(_num(_first(raw, 'filterIntensity', 'filter_intensity'), 100.0), 0.0, 100.0),
+                brightness=_clamp(_num(raw.get('brightness'), 0.0), -100.0, 100.0),
+                contrast_adj=_clamp(_num(raw.get('contrast'), 0.0), -100.0, 100.0),
+                saturation_adj=_clamp(_num(raw.get('saturation'), 0.0), -100.0, 100.0),
                 transition=str(raw.get('transition') or 'cut').lower(),
                 transition_duration=max(0.0, _num(_first(raw, 'transitionDuration', 'transition_duration'), 0.5)),
                 keyframes=keyframes,
@@ -433,7 +439,32 @@ def _color_filters(name: str, intensity: float) -> list[str]:
         return [f"eq=saturation={1 + 0.5 * amount:.4f}"]
     if key == 'contrast':
         return [f"eq=contrast={1 + 0.35 * amount:.4f}:saturation={1 + 0.05 * amount:.4f}"]
+    if key == 'golden':
+        return [f"sepia=intensity={0.35 * amount:.4f}", f"eq=saturation={1 + 0.25 * amount:.4f}:brightness={0.08 * amount:.4f}"]
+    if key == 'noir':
+        return ['hue=s=0', f"eq=contrast={1 + 0.45 * amount:.4f}:brightness={-0.08 * amount:.4f}"]
+    if key == 'pastel':
+        return [f"eq=saturation={1 - 0.35 * amount:.4f}:brightness={0.12 * amount:.4f}:contrast={1 - 0.1 * amount:.4f}"]
+    if key == 'cyberpunk':
+        return [f"eq=saturation={1 + 0.6 * amount:.4f}:contrast={1 + 0.15 * amount:.4f}", f"hue=h={20 * amount:.4f}"]
+    if key == 'dreamy':
+        return [f"eq=brightness={0.15 * amount:.4f}:contrast={1 - 0.18 * amount:.4f}:saturation={1 + 0.1 * amount:.4f}"]
+    if key == 'retro':
+        return [f"sepia=intensity={0.3 * amount:.4f}", f"hue=h={-25 * amount:.4f}", f"eq=saturation={1 - 0.15 * amount:.4f}"]
+    if key == 'mono':
+        return ['hue=s=0']
+    if key == 'sharpen':
+        return [f"eq=contrast={1 + 0.25 * amount:.4f}:brightness={0.03 * amount:.4f}:saturation={1 + 0.1 * amount:.4f}", f"unsharp=5:5:{0.8 * amount:.4f}:5:5:0.0"]
     return []
+
+
+def _adjustment_filter(clip) -> list[str]:
+    b = float(getattr(clip, 'brightness', 0.0) or 0.0)
+    c = float(getattr(clip, 'contrast_adj', 0.0) or 0.0)
+    s = float(getattr(clip, 'saturation_adj', 0.0) or 0.0)
+    if not (b or c or s):
+        return []
+    return [f"eq=brightness={b / 100:.4f}:contrast={1 + c / 100:.4f}:saturation={1 + s / 100:.4f}"]
 
 
 def _fit_dimensions(src_w: int, src_h: int, canvas_w: int, canvas_h: int, fit_to_canvas: bool = True) -> tuple[int, int]:
@@ -459,6 +490,7 @@ def _visual_chain(clip: PreparedClip, label: str, canvas_w: int, canvas_h: int, 
     filters.append(f"scale={fit_w}:{fit_h}:flags=lanczos")
     filters.append('setsar=1')
     filters.extend(_color_filters(clip.filter_name, clip.filter_intensity))
+    filters.extend(_adjustment_filter(clip))
 
     scale_points = _keyframe_points_absolute(clip, 'scale')
     if scale_points:

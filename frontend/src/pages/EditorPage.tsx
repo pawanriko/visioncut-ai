@@ -7,6 +7,7 @@ import { uid, normalizeClip } from '../editor/utils'
 import { api, apiUrl } from '../api/client'
 import { TEMPLATES } from '../assets/templates'
 import { drawClipToCanvas } from '../editor/render'
+import { synthSfx, SFX_LIST, type SfxName } from '../editor/sfx'
 
 const SIDEBAR = [
   { id:'media', label:'Media', icon:'▦' },
@@ -223,7 +224,7 @@ export default function EditorPage() {
 
   function snap(t:number) { return Math.round(t*10)/10 }
 
-  async function handleUpload(file: File, kind: 'video'|'image'|'audio', forceTrack?: string) {
+  async function handleUpload(file: File, kind: 'video'|'image'|'audio', forceTrack?: string, atPlayhead = false) {
     try {
       setErr('')
       const up = await api<any>('/api/projects/upload-url/', { method:'POST', body: JSON.stringify({ filename: file.name, content_type: file.type || 'application/octet-stream', size_bytes: file.size, kind }) })
@@ -243,10 +244,19 @@ export default function EditorPage() {
       const a = assetRes.asset
       addAsset({ id:a.id, type:a.type, name:a.name, url:a.url, storage_key:a.storage_key, duration_seconds:a.duration_seconds, width:a.width, height:a.height })
       const trackId = forceTrack || (kind === 'audio' ? 'A1' : 'V1')
-      const start = useEditorStore.getState().edl.duration_seconds || 0
+      const start = atPlayhead ? playhead : (useEditorStore.getState().edl.duration_seconds || 0)
       const dur = kind === 'image' ? 5 : Math.max(1, meta.duration || 5)
       addClip(trackId, normalizeClip({ id: uid('clip'), type: kind, track: trackId, name: file.name, start, end: start + dur, sourceStart: 0, sourceEnd: dur, assetId: a.id, storageKey: a.storage_key, src: a.url, x:0,y:0,scale:1,opacity:1,rotation:0,speed:1,volume:1 }, trackId))
     } catch (e:any) { setErr(e.message || 'Upload failed') }
+  }
+
+  async function generateSfx(name: SfxName) {
+    try {
+      setErr('')
+      const blob = await synthSfx(name)
+      const file = new File([blob], `${name}.wav`, { type: 'audio/wav' })
+      await handleUpload(file, 'audio', 'A2', true)
+    } catch (e: any) { setErr(e.message || 'Sound effect generation failed') }
   }
 
   function addAssetToTimeline(asset: any, trackId?: string) {
@@ -305,12 +315,12 @@ export default function EditorPage() {
                 {panel === 'media' && <MediaPanel onUpload={handleUpload} assets={edl.assets} onAdd={addAssetToTimeline} />}
                 {panel === 'text' && <TextPanel onAdd={addTextClip} selected={selectedClip} onChange={updateClip} />}
                 {panel === 'captions' && <CaptionsPanel edl={edl} onAddCaption={(t: string,s: number,e: number)=>{ addClip('V2', normalizeClip({id:uid('cap'),type:'caption',track:'V2',name:'Caption',start:s,end:e,text:t,fontFamily:'Inter',fontSize:42,color:'#f5f5f5',background:'rgba(0,0,0,0.65)',x:0,y:300,scale:1,opacity:1,rotation:0,speed:1,volume:1},'V2')) }} />}
-                {panel === 'stickers' && <StickersPanel onAdd={(label)=>addClip('V2', normalizeClip({id:uid('stk'),type:'sticker',track:'V2',name:label,start:playhead,end:playhead+3,text:label,fontSize:72,x:0,y:0,scale:1,opacity:1,rotation:0,speed:1,volume:1,color:'#f5f5f5'},'V2'))} onUploadSticker={(f: File)=>handleUpload(f,'image','V2')} />}
+                {panel === 'stickers' && <StickersPanel onAdd={(label)=>addClip('V2', normalizeClip({id:uid('stk'),type:'sticker',track:'V2',name:label,start:playhead,end:playhead+3,text:label,fontSize:72,x:0,y:0,scale:1,opacity:1,rotation:0,speed:1,volume:1,color:'#f5f5f5'},'V2'))} onUploadSticker={(f: File)=>handleUpload(f,'image','V2',true)} />}
                 {panel === 'transitions' && <TransitionsPanel selected={selectedClip} onChange={updateClip} />}
                 {panel === 'filters' && <FiltersPanel selected={selectedClip} onChange={updateClip} />}
                 {panel === 'vfx' && <VfxPanel onAdd={(effectName: string)=>{ const end = Math.max(playhead + 3, edl.duration_seconds || playhead + 5); addClip('V2', normalizeClip({ id: uid('vfx'), type: 'effect', effectName, track: 'V2', name: effectName, start: playhead, end, x: 0, y: 0, scale: 1, opacity: 1, rotation: 0, speed: 1, volume: 1 }, 'V2')) }} />}
                 {panel === 'effects' && <EffectsPanel selected={selectedClip} onChange={updateClip} onAddKeyframe={addKeyframe} onClearKeyframes={clearKeyframes} />}
-                {panel === 'audio' && <AudioPanel onUpload={(f: File)=>handleUpload(f,'audio')} assets={edl.assets.filter(a=>a.type==='audio')} onAdd={addAssetToTimeline} />}
+                {panel === 'audio' && <AudioPanel onUpload={(f: File)=>handleUpload(f,'audio')} assets={edl.assets.filter(a=>a.type==='audio')} onAdd={addAssetToTimeline} onSfx={generateSfx} />}
                 {panel === 'templates' && <TemplatesPanelInline onApply={(tpl)=>{ useEditorStore.getState().applyTemplate(tpl) }} />}
                 {panel === 'aiTools' && (
                   <AIToolsPanel
@@ -587,11 +597,25 @@ function EffectsPanel({ selected, onChange, onAddKeyframe, onClearKeyframes }: a
   )
 }
 
-function AudioPanel({ onUpload, assets, onAdd }: any) {
+function AudioPanel({ onUpload, assets, onAdd, onSfx }: any) {
+  const [busySfx, setBusySfx] = useState('')
+  async function gen(name: SfxName) {
+    setBusySfx(name)
+    try { await onSfx(name) } finally { setBusySfx('') }
+  }
   return (
     <div className="stack">
       <label className="btn btn-secondary" style={{cursor:'pointer'}}>Upload audio<input type="file" accept="audio/*" style={{display:'none'}} onChange={e=>{const f=e.target.files?.[0]; if(f) onUpload(f); e.currentTarget.value=''}} /></label>
       <div className="muted" style={{fontSize:12}}>Add background music or voiceover you own or are licensed to use. Uploaded audio appears here and can be placed on A1/A2.</div>
+      <div className="divider" />
+      <div className="section-title" style={{fontSize:13}}>Sound effects (generated)</div>
+      <div className="muted" style={{fontSize:12}}>Synthesized locally — click to add to A2 at the playhead as a real audio asset you can trim/move.</div>
+      <div style={{display:'grid', gridTemplateColumns:'repeat(3,1fr)', gap:8}}>
+        {SFX_LIST.map(s => (
+          <button key={s.id} className="btn btn-secondary" onClick={()=>gen(s.id)} disabled={busySfx===s.id} style={{height:44}}>{busySfx===s.id ? '…' : s.label}</button>
+        ))}
+      </div>
+      <div className="divider" />
       {assets.map((a:any)=> (<div key={a.id} className="list-row" style={{padding:10}}><div style={{fontSize:12}}>{a.name}</div><button className="btn btn-ghost" onClick={()=>onAdd(a,'A1')}>Add</button></div>))}
     </div>
   )
