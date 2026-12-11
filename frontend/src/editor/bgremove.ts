@@ -15,9 +15,9 @@ async function getSegmenter(): Promise<any> {
       )
       const modelAssetPath =
         'https://storage.googleapis.com/mediapipe-models/image_segmenter/deeplab_v3/float32/latest/deeplab_v3.tflite'
-      const opts = (delegate: string) => ({
+      const opts = (delegate: 'GPU' | 'CPU') => ({
         baseOptions: { modelAssetPath, delegate },
-        runningMode: 'IMAGE',
+        runningMode: 'IMAGE' as const,
         outputConfidenceMasks: false,
         outputCategoryMask: true,
       })
