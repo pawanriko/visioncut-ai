@@ -16,6 +16,10 @@ export default function ExportPage() {
   const [progress, setProgress] = useState(0)
   const [running, setRunning] = useState(false)
   const [downloadUrl, setDownloadUrl] = useState('')
+  const [lastBlob, setLastBlob] = useState<Blob | null>(null)
+  const [lastExt, setLastExt] = useState('mp4')
+  const [savingAsset, setSavingAsset] = useState(false)
+  const [savedAssetId, setSavedAssetId] = useState('')
   const [resolution, setResolution] = useState<'1080p'|'720p'>('1080p')
   const [quality, setQuality] = useState<'high'|'medium'>('high')
   const [aspect, setAspect] = useState<'16:9'|'9:16'|'1:1'>('16:9')
@@ -33,7 +37,7 @@ export default function ExportPage() {
   }, [resolution, aspect])
 
   async function exportBrowser() {
-    setErr(''); setMsg(''); setDownloadUrl(''); setProgress(0)
+    setErr(''); setMsg(''); setDownloadUrl(''); setLastBlob(null); setSavedAssetId(''); setProgress(0)
     if (duration <= 0) { setErr('Nothing to export. Add clips to the timeline first.'); return }
     if (duration > 120.5) { setErr('Browser export is for shorts up to 2 minutes. Use server render for longer videos (paid feature).'); return }
     cancelRef.current = false
@@ -47,13 +51,65 @@ export default function ExportPage() {
       const ext = blob.type.includes('mp4') ? 'mp4' : (blob.type.includes('webm') ? 'webm' : 'mp4')
       a.download = `${(edl.name||'export').replace(/[^a-z0-9-_ ]/gi,'_')}.${ext}`
       document.body.appendChild(a); a.click(); a.remove()
-      setDownloadUrl(url)
-      ;(window as any).__lastExportExt = ext
-      setMsg(`Export complete. ${ext.toUpperCase()} downloaded (no watermark).`)
+      setLastBlob(blob)
+      setLastExt(ext)
+      setMsg(`Export complete. ${ext.toUpperCase()} downloaded (no watermark). Save it as a project asset to publish it later.`)
     } catch(e:any) {
       if (e?.message === 'canceled') setErr('Export canceled.')
       else setErr(e.message || 'Export failed')
     } finally { setRunning(false) }
+  }
+
+  async function saveExportAsAsset() {
+    if (!lastBlob || !projectId) return
+    setSavingAsset(true); setErr(''); setMsg('')
+    try {
+      const filename = `${(edl.name || 'export').replace(/[^a-z0-9-_ ]/gi, '_')}.${lastExt}`
+      const contentType = lastBlob.type || (lastExt === 'webm' ? 'video/webm' : 'video/mp4')
+      const up = await api<any>('/api/projects/upload-url/', {
+        method: 'POST',
+        body: JSON.stringify({ filename, content_type: contentType, size_bytes: lastBlob.size, kind: 'video' }),
+      })
+      let res: Response
+      if (String(up.upload_url).startsWith('/api/projects/local-upload/')) {
+        const csrf = await (await fetch('/api/accounts/csrf/', { credentials: 'include' })).json()
+        res = await fetch(up.upload_url, {
+          method: 'PUT',
+          headers: { 'Content-Type': contentType, 'X-CSRFToken': csrf.csrfToken },
+          credentials: 'include',
+          body: lastBlob,
+        })
+      } else {
+        res = await fetch(up.upload_url, {
+          method: 'PUT',
+          headers: { 'Content-Type': contentType },
+          body: lastBlob,
+        })
+      }
+      if (!res.ok) throw new Error('Uploading the export as a project asset failed.')
+      const assetRes = await api<{ asset: any }>('/api/projects/assets/', {
+        method: 'POST',
+        body: JSON.stringify({
+          project_id: projectId,
+          type: 'video',
+          name: filename,
+          storage_key: up.storage_key,
+          content_type: contentType,
+          size_bytes: lastBlob.size,
+          duration_seconds: duration,
+          width: dims.w,
+          height: dims.h,
+          source: 'generated',
+          metadata: { kind: 'browser_export', resolution, aspect_ratio: aspect, quality },
+        }),
+      })
+      setSavedAssetId(assetRes.asset.id)
+      setMsg('Export saved as a project asset. You can publish it from the Publish page.')
+    } catch (e: any) {
+      setErr(e.data?.error || e.message || 'Saving the export failed.')
+    } finally {
+      setSavingAsset(false)
+    }
   }
 
   async function requestServerRender() {
@@ -99,7 +155,16 @@ export default function ExportPage() {
             {running && <button className="btn btn-secondary" onClick={()=>{cancelRef.current=true}}>Cancel</button>}
           </div>
           {(running || progress>0) && <div style={{marginTop:12}}><div className="progress"><div className="progress-fill" style={{width:`${progress}%`}} /></div><div className="muted" style={{fontSize:12, marginTop:6}}>{progress}%</div></div>}
-          {downloadUrl && <div style={{marginTop:12}}><a className="btn btn-secondary" href={downloadUrl} download={`${(edl.name||'export').replace(/[^a-z0-9-_ ]/gi,'_')}.${(window as any).__lastExportExt || 'mp4'}`}>Download export</a></div>}
+          {downloadUrl && (
+            <div className="row" style={{marginTop:12, gap:8}}>
+              <a className="btn btn-secondary" href={downloadUrl} download={`${(edl.name||'export').replace(/[^a-z0-9-_ ]/gi,'_')}.${lastExt}`}>Download export</a>
+              {savedAssetId ? (
+                <button className="btn btn-primary" onClick={() => nav(`/publish/${projectId}`)}>Publish saved export</button>
+              ) : (
+                <button className="btn btn-primary" onClick={saveExportAsAsset} disabled={savingAsset || !lastBlob}>{savingAsset ? 'Saving...' : 'Save as project asset'}</button>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="card" style={{padding:20}}>

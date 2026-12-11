@@ -25,8 +25,9 @@ export default function PublishPage() {
           api<{assets:any[]}>(`/api/projects/assets/?project_id=${projectId}`),
           api<any>('/api/publishing/youtube/status/').catch(()=>({connected:false,configured:false,channel:null})),
         ])
-        setAssets(a.assets.filter(x=>x.type==='video'))
-        if (a.assets.length) { setAssetId(a.assets[0].id); setTitle(a.assets[0].name.replace(/\.[^.]+$/,'')) }
+        const videos = a.assets.filter((x: any) => x.type === 'video')
+        setAssets(videos)
+        if (videos.length) { setAssetId(videos[0].id); setTitle(videos[0].name.replace(/\.[^.]+$/, '')) }
         setYt(y)
       } catch(e:any) { setErr(e.message) }
     })()
@@ -67,7 +68,11 @@ export default function PublishPage() {
           <div className="field"><label>Video asset</label>
             <select value={assetId} onChange={e=>setAssetId(e.target.value)}>
               <option value="">Select an exported/uploaded video asset</option>
-              {assets.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}
+              {assets.map((a: any) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}{a.duration_seconds ? ` (${Math.round(a.duration_seconds)}s)` : ''}{a.metadata?.kind === 'browser_export' ? ' · browser export' : a.metadata?.kind === 'server_render' ? ' · server render' : ''}
+                </option>
+              ))}
             </select>
           </div>
           <div className="field"><label>Title</label><input value={title} onChange={e=>setTitle(e.target.value)} /></div>

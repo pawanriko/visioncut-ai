@@ -6,6 +6,7 @@ type Job = { id:string; state:string; progress_pct:number; eta_seconds:number|nu
 export default function RenderJobsPage() {
   const [jobs, setJobs] = useState<Job[]>([])
   const [err, setErr] = useState('')
+  const [cancelingId, setCancelingId] = useState('')
   const [ent, setEnt] = useState<{credits_remaining:number}|null>(null)
 
   async function load() {
@@ -16,6 +17,18 @@ export default function RenderJobsPage() {
     setJobs(j.jobs); setEnt(e.entitlement)
   }
   useEffect(()=>{ load().catch(e=>setErr(e.message)); const t=setInterval(()=>load().catch(()=>{}), 4000); return ()=>clearInterval(t) }, [])
+
+  async function cancelJob(id: string) {
+    setCancelingId(id); setErr('')
+    try {
+      await api(`/api/renders/${id}/cancel/`, { method: 'POST' })
+      await load()
+    } catch (e: any) {
+      setErr(e.data?.error || e.message)
+    } finally {
+      setCancelingId('')
+    }
+  }
 
   return (
     <div className="app">
@@ -41,6 +54,11 @@ export default function RenderJobsPage() {
                 </div>
               </div>
               <div className="row">
+                {(j.state === 'queued' || j.state === 'running') && (
+                  <button className="btn btn-secondary" onClick={() => cancelJob(j.id)} disabled={cancelingId === j.id}>
+                    {cancelingId === j.id ? 'Canceling...' : 'Cancel'}
+                  </button>
+                )}
                 {j.download_url && <a className="btn btn-secondary" href={j.download_url} target="_blank" rel="noreferrer">Download</a>}
               </div>
             </div>
