@@ -12,6 +12,7 @@ const PROVIDERS = [
   { id: 'gemini', name: 'Gemini', note: 'Free-tier capable models for captions + scoring.' },
   { id: 'openai', name: 'OpenAI', note: 'Transcription / captions (gpt-4o-mini-transcribe recommended) and text-to-speech voiceover.' },
   { id: 'elevenlabs', name: 'ElevenLabs', note: 'Voiceover generation (text-to-speech).' },
+  { id: 'removebg', name: 'remove.bg', note: 'Background removal for images (Media → BG button).' },
   { id: 'custom', name: 'Custom provider', note: 'Any provider. Also usable for v2 generation APIs.' },
 ]
 
@@ -27,6 +28,7 @@ export default function SettingsPage() {
     gemini: { api_key:'', model_name:'' },
     openai: { api_key:'', model_name:'' },
     elevenlabs: { api_key:'', model_name:'' },
+    removebg: { api_key:'', model_name:'' },
     custom: { api_key:'', model_name:'', base_url:'', label:'default' },
   })
   const [yt, setYt] = useState<{configured:boolean; connected:boolean; channel:any}>({configured:false, connected:false, channel:null})

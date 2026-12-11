@@ -2,7 +2,7 @@
 // No audio assets are downloaded — each effect is rendered offline to a WAV
 // blob that then flows through the normal upload -> asset -> timeline path.
 
-export type SfxName = 'whoosh' | 'pop' | 'ding' | 'riser' | 'click' | 'success' | 'beat-loop'
+export type SfxName = 'whoosh' | 'pop' | 'ding' | 'riser' | 'click' | 'success' | 'beat-loop' | 'lofi-loop' | 'upbeat-loop'
 
 export const SFX_LIST: { id: SfxName; label: string }[] = [
   { id: 'whoosh', label: 'Whoosh' },
@@ -12,6 +12,8 @@ export const SFX_LIST: { id: SfxName; label: string }[] = [
   { id: 'click', label: 'Click' },
   { id: 'success', label: 'Success' },
   { id: 'beat-loop', label: 'Beat loop' },
+  { id: 'lofi-loop', label: 'Lofi loop' },
+  { id: 'upbeat-loop', label: 'Upbeat loop' },
 ]
 
 function noiseBuffer(ctx: OfflineAudioContext, seconds: number): AudioBuffer {
@@ -33,7 +35,7 @@ function adsrGain(ctx: OfflineAudioContext, at: number, peak: number, attack: nu
 export async function synthSfx(name: SfxName): Promise<Blob> {
   const sr = 22050
   const durations: Record<SfxName, number> = {
-    whoosh: 0.8, pop: 0.3, ding: 1.4, riser: 2.0, click: 0.15, success: 1.1, 'beat-loop': 9.6,
+    whoosh: 0.8, pop: 0.3, ding: 1.4, riser: 2.0, click: 0.15, success: 1.1, 'beat-loop': 9.6, 'lofi-loop': 13.4, 'upbeat-loop': 8.6,
   }
   const dur = durations[name]
   const ctx = new OfflineAudioContext(2, Math.floor(sr * dur), sr)
@@ -96,27 +98,32 @@ export async function synthSfx(name: SfxName): Promise<Blob> {
       const g = adsrGain(ctx, at, 0.45, 0.01, 0.55)
       osc.connect(g).connect(out); osc.start(at); osc.stop(at + 0.65)
     })
-  } else if (name === 'beat-loop') {
-    const bpm = 100, beat = 60 / bpm, bars = 4
+  } else if (name === 'beat-loop' || name === 'lofi-loop' || name === 'upbeat-loop') {
+    const cfg = name === 'lofi-loop'
+      ? { bpm: 72, kick: 0.55, hat: 0.14, bass: 0.3, roots: [110, 87.31, 98, 82.41] }
+      : name === 'upbeat-loop'
+        ? { bpm: 112, kick: 1.0, hat: 0.32, bass: 0.5, roots: [110, 110, 130.81, 98] }
+        : { bpm: 100, kick: 0.95, hat: 0.3, bass: 0.4, roots: [55, 55, 65.41, 49] }
+    const bpm = cfg.bpm, beat = 60 / bpm, bars = 4
     const kick = (at: number) => {
       const osc = ctx.createOscillator(); osc.type = 'sine'
       osc.frequency.setValueAtTime(150, at)
       osc.frequency.exponentialRampToValueAtTime(45, at + 0.16)
-      const g = adsrGain(ctx, at, 0.95, 0.004, 0.28)
+      const g = adsrGain(ctx, at, cfg.kick, 0.004, 0.28)
       osc.connect(g).connect(out); osc.start(at); osc.stop(at + 0.35)
     }
     const hat = (at: number, open = false) => {
       const nz = ctx.createBufferSource(); nz.buffer = noiseBuffer(ctx, open ? 0.22 : 0.06)
       const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 6500
-      const g = adsrGain(ctx, at, open ? 0.22 : 0.3, 0.002, open ? 0.2 : 0.05)
+      const g = adsrGain(ctx, at, open ? cfg.hat * 0.75 : cfg.hat, 0.002, open ? 0.2 : 0.05)
       nz.connect(hp).connect(g).connect(out); nz.start(at)
     }
     const bass = (at: number, freq: number) => {
       const osc = ctx.createOscillator(); osc.type = 'triangle'; osc.frequency.value = freq
-      const g = adsrGain(ctx, at, 0.4, 0.01, beat * 0.9)
+      const g = adsrGain(ctx, at, cfg.bass, 0.01, beat * 0.9)
       osc.connect(g).connect(out); osc.start(at); osc.stop(at + beat)
     }
-    const roots = [55, 55, 65.41, 49]
+    const roots = cfg.roots
     for (let bar = 0; bar < bars; bar++) {
       const t0 = bar * beat * 4
       for (let b = 0; b < 4; b++) {

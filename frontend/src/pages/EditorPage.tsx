@@ -401,6 +401,14 @@ export default function EditorPage() {
     return res.captions.length
   }
 
+  async function removeBgForAsset(asset: any) {
+    const res = await api<{ asset: any }>(`/api/projects/assets/${asset.id}/remove-bg/`, { method: 'POST' })
+    const a = res.asset
+    addAsset({ id: a.id, type: a.type, name: a.name, url: a.url, storage_key: a.storage_key, duration_seconds: a.duration_seconds, width: a.width, height: a.height })
+    const topId = edl.tracks.find(t => t.kind === 'video')?.id || 'V2'
+    addClip(topId, normalizeClip({ id: uid('clip'), type: 'image', track: topId, name: a.name, start: playhead, end: playhead + 5, sourceStart: 0, sourceEnd: 5, assetId: a.id, storageKey: a.storage_key, src: a.url, x: 0, y: 0, scale: 1, opacity: 1, rotation: 0, speed: 1, volume: 1 }, topId))
+  }
+
   async function generateSfx(name: SfxName) {
     try {
       setErr('')
@@ -540,7 +548,7 @@ export default function EditorPage() {
             <div className="panel-drawer">
               <div className="panel-header"><span>{SIDEBAR.find(s=>s.id===panel)?.label}</span><button className="btn btn-ghost" onClick={()=>setPanel('')}>×</button></div>
               <div className="panel-body">
-                {panel === 'media' && <MediaPanel onUpload={handleUpload} assets={edl.assets} onAdd={(a: any)=>addAssetToTimeline(a)} onOverlay={(a: any)=>addAssetToTimeline(a, undefined, 'overlay')} />}
+                {panel === 'media' && <MediaPanel onUpload={handleUpload} assets={edl.assets} onAdd={(a: any)=>addAssetToTimeline(a)} onOverlay={(a: any)=>addAssetToTimeline(a, undefined, 'overlay')} onRemoveBg={removeBgForAsset} />}
                 {panel === 'text' && <TextPanel onAdd={addTextClip} selected={selectedClip} onChange={updateClip} />}
                 {panel === 'captions' && <CaptionsPanel edl={edl} onAddCaption={(t: string,s: number,e: number)=>{ addClip('V2', normalizeClip({id:uid('cap'),type:'caption',track:'V2',name:'Caption',start:s,end:e,text:t,fontFamily:'Inter',fontSize:42,color:'#f5f5f5',background:'rgba(0,0,0,0.65)',x:0,y:300,scale:1,opacity:1,rotation:0,speed:1,volume:1},'V2')) }} onAuto={autoCaptionsFromVideo} />}
                 {panel === 'stickers' && <StickersPanel onAdd={(label)=>addClip('V2', normalizeClip({id:uid('stk'),type:'sticker',track:'V2',name:label,start:playhead,end:playhead+3,text:label,fontSize:72,x:0,y:0,scale:1,opacity:1,rotation:0,speed:1,volume:1,color:'#f5f5f5'},'V2'))} onUploadSticker={(f: File)=>handleUpload(f,'image','V2',true)} />}
@@ -726,7 +734,13 @@ function WaveMini({samples, width, height}:{samples:number[]; width:number; heig
   </svg>
 }
 
-function MediaPanel({ onUpload, assets, onAdd, onOverlay }: { onUpload: (f:File, kind:'video'|'image'|'audio')=>void; assets:any[]; onAdd:(a:any)=>void; onOverlay:(a:any)=>void }) {
+function MediaPanel({ onUpload, assets, onAdd, onOverlay, onRemoveBg }: { onUpload: (f:File, kind:'video'|'image'|'audio')=>void; assets:any[]; onAdd:(a:any)=>void; onOverlay:(a:any)=>void; onRemoveBg:(a:any)=>Promise<void> }) {
+  const [busyBgId, setBusyBgId] = useState('')
+  const [bgErr, setBgErr] = useState('')
+  async function runRemoveBg(a: any) {
+    setBusyBgId(a.id); setBgErr('')
+    try { await onRemoveBg(a) } catch (e: any) { setBgErr(e.data?.error || e.message || 'Background removal failed.') } finally { setBusyBgId('') }
+  }
   return (
     <div className="stack">
       <label className="btn btn-secondary" style={{cursor:'pointer'}}>Upload video<input type="file" accept="video/mp4,video/webm,video/quicktime" style={{display:'none'}} onChange={e=>{const f=e.target.files?.[0]; if(f) onUpload(f,'video'); e.currentTarget.value=''}} /></label>
@@ -743,11 +757,13 @@ function MediaPanel({ onUpload, assets, onAdd, onOverlay }: { onUpload: (f:File,
           <div className="row" style={{gap:4}}>
             <button className="btn btn-ghost" onClick={()=>onAdd(a)} title="Append to the timeline end">Add</button>
             <button className="btn btn-ghost" onClick={()=>onOverlay(a)} title={a.type === 'audio' ? 'Place at the playhead on A1' : 'Overlay at the playhead on the top video track'}>{a.type === 'audio' ? 'At ⏵' : 'Overlay'}</button>
+            {a.type === 'image' && <button className="btn btn-ghost" onClick={()=>runRemoveBg(a)} disabled={busyBgId===a.id} title="Remove background (remove.bg key from Settings)">{busyBgId===a.id ? '…' : 'BG ✂'}</button>}
           </div>
         </div>
       ))}
       {assets.length===0 && <div className="muted" style={{fontSize:12}}>No media yet.</div>}
-      <div className="muted" style={{fontSize:12}}>Tip: drag any clip up/down between tracks to stack it as an overlay, or use + Video to add a new overlay track.</div>
+      {bgErr && <div className="notice error" style={{fontSize:12}}>{bgErr}</div>}
+      <div className="muted" style={{fontSize:12}}>Tip: drag any clip up/down between tracks to stack it as an overlay, or use + Video to add a new overlay track. BG ✂ removes an image background (needs your remove.bg key in Settings).</div>
     </div>
   )
 }
