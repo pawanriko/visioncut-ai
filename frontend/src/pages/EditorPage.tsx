@@ -9,6 +9,7 @@ import { TEMPLATES } from '../assets/templates'
 import { drawClipToCanvas } from '../editor/render'
 import { sourceTimeAt, speedCurveAt, clipTransformAt } from '../editor/renderUtils'
 import { synthSfx, SFX_LIST, type SfxName } from '../editor/sfx'
+import { removeBgFromSource } from '../editor/bgremove'
 
 const SIDEBAR = [
   { id:'media', label:'Media', icon:'▦' },
@@ -48,6 +49,8 @@ export default function EditorPage() {
   const thumbCache = useRef<Map<string, string>>(new Map())
   const [snapOn, setSnapOn] = useState(true)
   const [tracking, setTracking] = useState<{ followerId: string; videoClipId: string } | null>(null)
+  const [bgBusy, setBgBusy] = useState(false)
+  const [bgMsg, setBgMsg] = useState('')
   const [trackMsg, setTrackMsg] = useState('')
   const [showScopes, setShowScopes] = useState(false)
   const [shuttle, setShuttle] = useState(0)
@@ -411,6 +414,28 @@ export default function EditorPage() {
     addClip(topId, normalizeClip({ id: uid('clip'), type: 'image', track: topId, name: a.name, start: playhead, end: playhead + 5, sourceStart: 0, sourceEnd: 5, assetId: a.id, storageKey: a.storage_key, src: a.url, x: 0, y: 0, scale: 1, opacity: 1, rotation: 0, speed: 1, volume: 1 }, topId))
   }
 
+  async function removeBgOnDevice() {
+    const clip = selectedClip as any
+    if (!clip || (clip.type !== 'image' && clip.type !== 'video')) return
+    setBgBusy(true); setBgMsg('')
+    try {
+      const el: any = mediaCache.current.get(clip.id)
+      if (!el) throw new Error('Media not loaded yet — press Play once, then try again.')
+      let w = 0, h = 0
+      if (clip.type === 'video') { w = el.videoWidth || 0; h = el.videoHeight || 0 }
+      else { w = el.naturalWidth || 0; h = el.naturalHeight || 0 }
+      if (!w || !h) throw new Error('Media frame not ready yet — press Play once, then try again.')
+      const blob = await removeBgFromSource(el, w, h)
+      const stem = String(clip.name || 'clip').replace(/\.[^.]+$/, '')
+      const file = new File([blob], `${stem} (no bg).png`, { type: 'image/png' })
+      const topId = edl.tracks.find(t => t.kind === 'video')?.id || 'V2'
+      await handleUpload(file, 'image', topId, true)
+      setBgMsg('Background removed on-device — transparent PNG added at the playhead on the top track.')
+    } catch (e: any) {
+      setBgMsg(e.data?.error || e.message || 'On-device BG removal failed (first load needs internet for the model).')
+    } finally { setBgBusy(false) }
+  }
+
   async function generateSfx(name: SfxName) {
     try {
       setErr('')
@@ -667,7 +692,7 @@ export default function EditorPage() {
                 {panel === 'transitions' && <TransitionsPanel selected={selectedClip} onChange={updateClip} />}
                 {panel === 'filters' && <FiltersPanel selected={selectedClip} onChange={updateClip} />}
                 {panel === 'vfx' && <VfxPanel onAdd={(effectName: string)=>{ const end = Math.max(playhead + 3, edl.duration_seconds || playhead + 5); addClip('V2', normalizeClip({ id: uid('vfx'), type: 'effect', effectName, track: 'V2', name: effectName, start: playhead, end, x: 0, y: 0, scale: 1, opacity: 1, rotation: 0, speed: 1, volume: 1 }, 'V2')) }} />}
-                {panel === 'effects' && <EffectsPanel selected={selectedClip} onChange={updateClip} onAddKeyframe={addKeyframe} onClearKeyframes={clearKeyframes} onArmTrack={armTracking} trackingActive={!!tracking} trackMsg={trackMsg} />}
+                {panel === 'effects' && <EffectsPanel selected={selectedClip} onChange={updateClip} onAddKeyframe={addKeyframe} onClearKeyframes={clearKeyframes} onArmTrack={armTracking} trackingActive={!!tracking} trackMsg={trackMsg} onRemoveBgLocal={removeBgOnDevice} bgBusy={bgBusy} bgMsg={bgMsg} />}
                 {panel === 'audio' && <AudioPanel onUpload={(f: File)=>handleUpload(f,'audio')} assets={edl.assets.filter(a=>a.type==='audio')} onAdd={addAssetToTimeline} onSfx={generateSfx} />}
                 {panel === 'templates' && <TemplatesPanelInline onApply={(tpl)=>{ useEditorStore.getState().applyTemplate(tpl) }} />}
                 {panel === 'aiTools' && (
@@ -1076,7 +1101,7 @@ function KeyframeGraph({ selected, onChange }: any) {
   )
 }
 
-function EffectsPanel({ selected, onChange, onAddKeyframe, onClearKeyframes, onArmTrack, trackingActive, trackMsg }: any) {
+function EffectsPanel({ selected, onChange, onAddKeyframe, onClearKeyframes, onArmTrack, trackingActive, trackMsg, onRemoveBgLocal, bgBusy, bgMsg }: any) {
   return (
     <div className="stack">
       <div className="muted" style={{fontSize:12}}>Opacity, scale, rotation and speed are also available in Clip properties. Keyframes support position, scale, opacity and rotation.</div>
@@ -1116,6 +1141,11 @@ function EffectsPanel({ selected, onChange, onAddKeyframe, onClearKeyframes, onA
       <div className="muted" style={{fontSize:12}}>Select a text/sticker/image clip, arm tracking, then click the moving subject in the preview. The selected clip will follow it with generated position keyframes.</div>
       <button className="btn btn-secondary" onClick={onArmTrack} disabled={!selected || trackingActive}>{trackingActive ? 'Click the subject in the preview…' : 'Track subject to this clip'}</button>
       {trackMsg && <div className="notice" style={{fontSize:12}}>{trackMsg}</div>}
+      <div className="divider" />
+      <div className="section-title" style={{fontSize:13}}>Background remover (on-device)</div>
+      <div className="muted" style={{fontSize:12}}>MediaPipe selfie segmentation runs locally in your browser (no API key). Works best on people/portraits — grabs the current frame of the selected image/video clip and adds it back as a transparent PNG overlay.</div>
+      <button className="btn btn-secondary" onClick={onRemoveBgLocal} disabled={!selected || bgBusy || !['image','video'].includes(selected?.type || '')}>{bgBusy ? 'Removing BG…' : 'Remove BG from this clip'}</button>
+      {bgMsg && <div className="notice" style={{fontSize:12}}>{bgMsg}</div>}
     </div>
   )
 }
