@@ -117,14 +117,14 @@ CELERY_RESULT_BACKEND = os.environ.get('REDIS_URL', 'redis://localhost:6379/0')
 CELERY_TASK_TRACK_STARTED = True
 CELERY_TASK_TIME_LIMIT = 60 * 60 * 6  # 6 hours max
 
-# YouTube / Meta / ElevenLabs (owner infra keys - env only)
+# YouTube / Meta (owner infra keys - env only). End-user AI keys (including
+# ElevenLabs voiceover) are BYOK in Settings only and are never env vars.
 YOUTUBE_CLIENT_ID = os.environ.get('YOUTUBE_CLIENT_ID', '')
 YOUTUBE_CLIENT_SECRET = os.environ.get('YOUTUBE_CLIENT_SECRET', '')
 YOUTUBE_REDIRECT_URI = os.environ.get('YOUTUBE_REDIRECT_URI', 'http://localhost:8000/api/publishing/youtube/callback/')
 META_APP_ID = os.environ.get('META_APP_ID', '')
 META_APP_SECRET = os.environ.get('META_APP_SECRET', '')
 META_REDIRECT_URI = os.environ.get('META_REDIRECT_URI', 'http://localhost:8000/api/publishing/instagram/callback/')
-ELEVENLABS_API_KEY = os.environ.get('ELEVENLABS_API_KEY', '')  # optional owner-level fallback NOT used for BYOK user jobs
 
 # BYOK encryption: derive a stable Fernet key from a secret.
 # In production set BYOK_ENCRYPTION_SECRET to a long random value.

@@ -8,7 +8,7 @@ AI-powered video editor web app (v1 = editor only). Upload or import your own Yo
 - DB: Neon Postgres (`DATABASE_URL`) / sqlite fallback for local dev
 - Queue: Celery + Redis
 - Storage: Cloudflare R2 (S3-compatible, free egress)
-- Rendering: browser WebCodecs + mp4-muxer for shorts (<=2 min), ffmpeg.wasm fallback; native FFmpeg worker for long renders (paid gate)
+- Rendering: browser WebCodecs + mp4-muxer for shorts (<=2 min) with a MediaRecorder fallback; native FFmpeg worker renders the full multi-track EDL for long renders (paid gate) and registers the output as a publishable project asset
 
 ## Setup
 
@@ -56,5 +56,7 @@ npm run build
 - YouTube "import by link" is allowed only for the user's own video: YouTube OAuth must be connected and the video must be verified as belonging to that connected channel.
 - AI-edited YouTube uploads set `containsSyntheticMedia`.
 - No mass publishing of near-identical template videos.
-- Long server renders are paid-gated (entitlement/credits). No payment gateway in v1.
+- Long server renders are paid-gated (entitlement/credits). No payment gateway in v1. Failed or canceled renders refund their credit exactly once.
+- Browser exports can be saved as project assets (Export page) so they can be published later; server renders are saved as assets automatically.
+- Voiceover generation uses the user's own ElevenLabs/OpenAI-compatible BYOK key from Settings — there is no owner-level AI key.
 - No watermark on exports.
