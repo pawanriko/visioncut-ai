@@ -131,7 +131,7 @@ export default function SettingsPage() {
                     </div>
                     <div className="field" style={{width:220, marginBottom:0}}>
                       <label>Default model (optional)</label>
-                      <input value={f.model_name} onChange={e=>setForm({...form, [p.id]:{...f, model_name:e.target.value}})} placeholder={p.id==='openai'?'gpt-4o-mini-transcribe':p.id==='gemini'?'gemini-2.5-flash':p.id==='elevenlabs'?'eleven_multilingual_v2':p.id==='openrouter'?'meta/muse-ember-1.1:free':'model name'} />
+                      <input value={f.model_name} onChange={e=>setForm({...form, [p.id]:{...f, model_name:e.target.value}})} placeholder={p.id==='openai'?'gpt-4o-mini-transcribe':p.id==='gemini'?'gemini-flash-latest':p.id==='elevenlabs'?'eleven_multilingual_v2':p.id==='openrouter'?'meta/muse-ember-1.1:free':'model name'} />
                     </div>
                     {p.id==='custom' && (
                       <div className="field" style={{flex:1, minWidth:220, marginBottom:0}}>
@@ -176,7 +176,7 @@ export default function SettingsPage() {
             </div>
             <div className="field" style={{minWidth:220}}>
               <label>Scoring model</label>
-              <input value={defaults.scoring_model} onChange={e=>setDefaults({...defaults, scoring_model:e.target.value})} placeholder="e.g. gemini-2.5-flash" />
+              <input value={defaults.scoring_model} onChange={e=>setDefaults({...defaults, scoring_model:e.target.value})} placeholder="e.g. gemini-flash-latest" />
             </div>
             <div style={{alignSelf:'end', marginBottom:16}}>
               <button className="btn btn-secondary" onClick={saveDefaults} disabled={busy==='defaults'}>{busy==='defaults'?'Saving…':'Save defaults'}</button>

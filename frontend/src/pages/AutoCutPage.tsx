@@ -108,7 +108,7 @@ export default function AutoCutPage() {
             </div>
             <div className="field" style={{flex:1, minWidth:220}}>
               <label>Transcription model (optional)</label>
-              <input value={transcriptionModel} onChange={e=>setTranscriptionModel(e.target.value)} placeholder={transcriptionProvider === 'gemini' ? 'gemini-2.5-flash' : 'gpt-4o-mini-transcribe'} />
+              <input value={transcriptionModel} onChange={e=>setTranscriptionModel(e.target.value)} placeholder={transcriptionProvider === 'gemini' ? 'gemini-flash-latest' : 'gpt-4o-mini-transcribe'} />
             </div>
             <div className="field" style={{minWidth:200}}>
               <label>Moment scoring provider</label>
@@ -121,7 +121,7 @@ export default function AutoCutPage() {
             </div>
             <div className="field" style={{flex:1, minWidth:220}}>
               <label>Scoring model (optional)</label>
-              <input value={scoringModel} onChange={e=>setScoringModel(e.target.value)} placeholder={scoringProvider === 'openrouter' ? 'meta/muse-ember-1.1:free' : scoringProvider === 'openai' ? 'gpt-4o-mini' : 'gemini-2.5-flash'} />
+              <input value={scoringModel} onChange={e=>setScoringModel(e.target.value)} placeholder={scoringProvider === 'openrouter' ? 'meta/muse-ember-1.1:free' : scoringProvider === 'openai' ? 'gpt-4o-mini' : 'gemini-flash-latest'} />
             </div>
             <div className="field" style={{minWidth:180}}>
               <label>Language hint (optional)</label>
