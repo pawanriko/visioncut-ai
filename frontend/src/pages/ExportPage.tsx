@@ -93,7 +93,7 @@ export default function ExportPage() {
           <p className="muted" style={{fontSize:12, marginBottom:12}}>For videos up to 2 minutes. Uses WebCodecs + MP4 muxing when available; falls back to MediaRecorder if needed. Keep this tab open during export.</p>
           {!isShort && <div className="notice warn" style={{marginBottom:12}}>This project is longer than 2 minutes ({duration.toFixed(1)}s). Browser export is disabled for long videos. Use server render below (paid feature).</div>}
           <div className="row">
-            <button className="btn btn-primary" onClick={exportBrowser} disabled={running || !isShort}> {running ? 'Exporting-' : 'Export in browser'}</button>
+            <button className="btn btn-primary" onClick={exportBrowser} disabled={running || !isShort}> {running ? 'Exporting...' : 'Export in browser'}</button>
             {running && <button className="btn btn-secondary" onClick={()=>{cancelRef.current=true}}>Cancel</button>}
           </div>
           {(running || progress>0) && <div style={{marginTop:12}}><div className="progress"><div className="progress-fill" style={{width:`${progress}%`}} /></div><div className="muted" style={{fontSize:12, marginTop:6}}>{progress}%</div></div>}
