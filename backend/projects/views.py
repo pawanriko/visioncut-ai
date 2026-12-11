@@ -1,4 +1,5 @@
 from __future__ import annotations
+import copy
 import json
 import uuid
 from django.http import JsonResponse, HttpRequest
@@ -6,6 +7,7 @@ from django.shortcuts import get_object_or_404
 from django.views.decorators.http import require_http_methods, require_GET, require_POST
 from django.contrib.auth.decorators import login_required
 from django.conf import settings
+from django.db import transaction
 
 from .models import Project, Asset
 from .storage import presign_put, presign_get
@@ -96,6 +98,98 @@ def project_detail(request, project_id):
         except Exception: pass
     p.save()
     return JsonResponse({'project': _project_payload(p)})
+
+
+@login_required
+@require_POST
+def project_duplicate(request, project_id):
+    """Clone a project and every media asset its EDL references.
+
+    The clone gets its own Asset rows (same owner and storage keys) and the
+    EDL asset/clips references are remapped to those rows, so deleting or
+    editing either project never disturbs the other.
+    """
+    source = get_object_or_404(Project, id=project_id, owner=request.user)
+    with transaction.atomic():
+        clone = Project.objects.create(
+            owner=request.user,
+            name=(source.name[:185] + ' copy')[:200] if source.name else 'Untitled project copy',
+            aspect_ratio=source.aspect_ratio,
+            width=source.width,
+            height=source.height,
+            fps=source.fps,
+            duration_seconds=source.duration_seconds,
+            thumbnail_key=source.thumbnail_key,
+            edl={},
+            edl_version=1,
+        )
+
+        edl = copy.deepcopy(source.edl or {})
+        referenced_ids: list[str] = []
+        seen: set[str] = set()
+
+        def remember(asset_id) -> None:
+            value = str(asset_id or '').strip()
+            if value and value not in seen:
+                seen.add(value)
+                referenced_ids.append(value)
+
+        for asset in edl.get('assets') or []:
+            if isinstance(asset, dict):
+                remember(asset.get('id') or asset.get('asset_id') or asset.get('assetId'))
+        for track in edl.get('tracks') or []:
+            if not isinstance(track, dict):
+                continue
+            for clip in track.get('clips') or []:
+                if isinstance(clip, dict):
+                    remember(clip.get('assetId') or clip.get('asset_id'))
+
+        id_map: dict[str, str] = {}
+        for asset_id in referenced_ids:
+            original = Asset.objects.filter(id=asset_id, owner=request.user).first()
+            if original is None:
+                continue
+            cloned_asset = Asset.objects.create(
+                owner=request.user,
+                project=clone,
+                type=original.type,
+                source=original.source,
+                name=original.name,
+                storage_key=original.storage_key,
+                content_type=original.content_type,
+                size_bytes=original.size_bytes,
+                duration_seconds=original.duration_seconds,
+                width=original.width,
+                height=original.height,
+                fps=original.fps,
+                sha256=original.sha256,
+                youtube_video_id=original.youtube_video_id,
+                youtube_channel_id=original.youtube_channel_id,
+                source_url=original.source_url,
+                metadata=copy.deepcopy(original.metadata or {}),
+            )
+            id_map[asset_id] = str(cloned_asset.id)
+
+        def remap_asset_refs(obj):
+            if isinstance(obj, dict):
+                for key in ('assetId', 'asset_id'):
+                    if obj.get(key) is not None and str(obj.get(key)) in id_map:
+                        obj[key] = id_map[str(obj.get(key))]
+                for value in obj.values():
+                    remap_asset_refs(value)
+            elif isinstance(obj, list):
+                for value in obj:
+                    remap_asset_refs(value)
+
+        remap_asset_refs(edl)
+        if isinstance(edl, dict) and 'name' in edl:
+            edl['name'] = clone.name
+        clone.edl = edl
+        clone.save(update_fields=['edl', 'updated_at'])
+
+    data = _project_payload(clone)
+    data['edl'] = clone.edl
+    return JsonResponse({'project': data}, status=201)
 
 
 @login_required

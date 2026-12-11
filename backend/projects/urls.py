@@ -10,6 +10,7 @@ urlpatterns = [
     path('assets/<uuid:asset_id>/', views.asset_detail, name='asset_detail'),
     path('import/youtube/', views.import_youtube_own, name='import_youtube_own'),
     path('<uuid:project_id>/', views.project_detail, name='project_detail'),
+    path('<uuid:project_id>/duplicate/', views.project_duplicate, name='project_duplicate'),
     path('<uuid:project_id>/edl/', views.project_edl, name='project_edl'),
     path('<uuid:project_id>/autosave/', views.project_autosave, name='project_autosave'),
 ]
