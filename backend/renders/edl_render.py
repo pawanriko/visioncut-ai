@@ -160,6 +160,10 @@ class PreparedClip:
     brightness: float = 0.0
     contrast_adj: float = 0.0
     saturation_adj: float = 0.0
+    fade_in: float = 0.0
+    fade_out: float = 0.0
+    text_animation: str = 'none'
+    text_animation_duration: float = 0.6
     transition: str = 'cut'
     transition_duration: float = 0.5
     keyframes: list = field(default_factory=list)
@@ -233,6 +237,10 @@ def _normalise_clips(edl: dict) -> list[PreparedClip]:
                 saturation_adj=_clamp(_num(raw.get('saturation'), 0.0), -100.0, 100.0),
                 transition=str(raw.get('transition') or 'cut').lower(),
                 transition_duration=max(0.0, _num(_first(raw, 'transitionDuration', 'transition_duration'), 0.5)),
+                fade_in=max(0.0, _num(_first(raw, 'fadeIn', 'fade_in'), 0.0)),
+                fade_out=max(0.0, _num(_first(raw, 'fadeOut', 'fade_out'), 0.0)),
+                text_animation=str(_first(raw, 'textAnimation', 'text_animation') or 'none').lower(),
+                text_animation_duration=max(0.05, _num(_first(raw, 'textAnimationDuration', 'text_animation_duration'), 0.6)),
                 keyframes=keyframes,
             ))
     return clips
@@ -240,7 +248,7 @@ def _normalise_clips(edl: dict) -> list[PreparedClip]:
 
 def _canvas_dimensions(job, edl: dict) -> tuple[int, int]:
     resolution = str(getattr(job, 'resolution', '') or '1080p').lower()
-    height = 540 if '540' in resolution else 720 if '720' in resolution else 1080
+    height = 2160 if ('2160' in resolution or '4k' in resolution) else 540 if '540' in resolution else 720 if '720' in resolution else 1080
     aspect = str(getattr(job, 'aspect_ratio', '') or edl.get('aspect_ratio') or '16:9')
     if aspect == '9:16':
         return _even(height * 9 / 16), height
@@ -518,6 +526,12 @@ def _visual_chain(clip: PreparedClip, label: str, canvas_w: int, canvas_h: int, 
         if edge > 0.001:
             filters.append(f"fade=t=in:st={_fmt(clip.start)}:d={_fmt(edge)}:alpha=1")
             filters.append(f"fade=t=out:st={_fmt(max(clip.start, clip.end - edge))}:d={_fmt(edge)}:alpha=1")
+    elif clip.type in ('text', 'caption', 'sticker') and clip.text_animation not in ('', 'none', 'typewriter'):
+        # Server approximation of entrance animations: fade the text segment
+        # in over its animation duration (pop/bounce/slide also scale-move in
+        # the browser renderer; the server fade keeps timing honest).
+        adur = max(0.05, min(clip.text_animation_duration, clip.duration / 2.0))
+        filters.append(f"fade=t=in:st={_fmt(clip.start)}:d={_fmt(adur)}:alpha=1")
 
     return f"[{clip.input_index}:v]{','.join(filters)}[{label}]"
 
@@ -552,6 +566,8 @@ def _audio_chain(clip: PreparedClip, label: str) -> str:
         f"atrim=duration={clip.duration:.3f}",
         'asetpts=PTS-STARTPTS',
         f"volume={_fmt(clip.volume)}",
+        *([f"afade=t=in:st=0:d={_fmt(min(clip.fade_in, clip.duration))}"] if clip.fade_in > 0 else []),
+        *([f"afade=t=out:st={_fmt(max(0.0, clip.duration - clip.fade_out))}:d={_fmt(min(clip.fade_out, clip.duration))}"] if clip.fade_out > 0 else []),
         f"adelay={int(round(clip.start * 1000))}|{int(round(clip.start * 1000))}",
         'aresample=44100',
         'aformat=sample_fmts=fltp:channel_layouts=stereo',
@@ -771,6 +787,31 @@ def build_render_plan(job, edl: dict, clips: list[PreparedClip], canvas_w: int, 
             f"enable='between(t,{_fmt(clip.start)},{_fmt(end_guard)})':eof_action=pass[{next_label}]"
         )
         current = next_label
+
+    # VFX overlay clips: approximated as timed filters on the composite
+    # (browser export renders the full procedural versions; the server keeps
+    # grain/vignette/spotlight/light-leak timing honest, particles are
+    # browser-only for now).
+    effect_clips = sorted(
+        [c for c in clips if c.type == 'effect'],
+        key=lambda c: (c.start, c.track_index, c.clip_index),
+    )
+    for ei, ec in enumerate(effect_clips):
+        ename = str(_first(ec.raw, 'effectName', 'effect_name') or '').lower()
+        enable = f"between(t,{_fmt(ec.start)},{_fmt(max(ec.start, ec.end - 0.001))})"
+        filt = None
+        if ename == 'grain':
+            filt = f"noise=alls={int(18 * ec.opacity) + 1}:allf=t:enable='{enable}'"
+        elif ename == 'vignette':
+            filt = f"vignette=angle=PI/4:enable='{enable}'"
+        elif ename == 'spotlight':
+            filt = f"vignette=angle=PI/3:enable='{enable}'"
+        elif ename == 'light-leak':
+            filt = f"colorbalance=rs=0.22:gs=0.04:bs=-0.14:enable='{enable}'"
+        if filt:
+            next_label = f'veff{ei}'
+            filters.append(f"[{current}]{filt}[{next_label}]")
+            current = next_label
 
     audio_labels = ['asilent']
     for index, clip in enumerate(audio_clips):
