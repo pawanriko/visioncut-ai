@@ -16,3 +16,4 @@ Pillow>=10.4,<11.0
 opencv-python-headless>=4.10,<5.0
 yt-dlp>=2024.8.6
 gunicorn>=22.0,<23.0
+whitenoise>=6.6,<7.0
