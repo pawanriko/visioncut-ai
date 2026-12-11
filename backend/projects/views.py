@@ -270,16 +270,26 @@ def local_upload(request, key):
         return JsonResponse({'error': 'Invalid key.'}, status=403)
     dest = s.BASE_DIR / 'media' / key
     os.makedirs(dest.parent, exist_ok=True)
-    size = 0
+    body = getattr(request, 'body', b'')
+    if not body:
+        stream = getattr(request, 'stream', None)
+        if stream is not None and stream is not request:
+            try:
+                body = stream.read()
+            except Exception:
+                body = b''
+        if not body:
+            try:
+                body = request.read()
+            except Exception:
+                body = b''
+    size = len(body)
+    if size > s.MAX_UPLOAD_BYTES:
+        try: os.remove(dest)
+        except Exception: pass
+        return JsonResponse({'error': f'File is too large. Limit is {s.MAX_UPLOAD_BYTES} bytes.', 'limit_bytes': s.MAX_UPLOAD_BYTES}, status=400)
     with open(dest, 'wb') as f:
-        for chunk in request.stream:
-            size += len(chunk)
-            if size > s.MAX_UPLOAD_BYTES:
-                f.close()
-                try: os.remove(dest)
-                except Exception: pass
-                return JsonResponse({'error': f'File is too large. Limit is {s.MAX_UPLOAD_BYTES} bytes.', 'limit_bytes': s.MAX_UPLOAD_BYTES}, status=400)
-            f.write(chunk)
+        f.write(body)
     return JsonResponse({'ok': True, 'storage_key': key, 'size_bytes': size})
 
 
