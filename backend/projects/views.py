@@ -282,13 +282,18 @@ def assets_list_create(request):
     project_id = data.get('project_id')
     if project_id:
         project = get_object_or_404(Project, id=project_id, owner=request.user)
+    storage_key = (data.get('storage_key') or '').strip()
+    # Clients may only register objects under their own upload prefix;
+    # anything else would let one user claim another user's storage object.
+    if storage_key and not storage_key.startswith(f'uploads/{request.user.id}/'):
+        return JsonResponse({'error': 'Invalid storage_key.'}, status=400)
     a = Asset.objects.create(
         owner=request.user,
         project=project,
         type=type_,
         source=source,
         name=name,
-        storage_key=(data.get('storage_key') or '').strip(),
+        storage_key=storage_key,
         content_type=(data.get('content_type') or '').strip(),
         size_bytes=int(data.get('size_bytes') or 0),
         duration_seconds=float(data.get('duration_seconds') or 0),

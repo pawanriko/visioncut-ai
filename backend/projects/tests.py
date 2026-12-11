@@ -187,3 +187,22 @@ class LocalMediaTraversalTests(TestCase):
         res = self.client.put(f'/api/projects/local-upload/{key}', data=b'x', content_type='application/octet-stream')
         self.assertEqual(res.status_code, 403)
 
+
+class AssetStorageKeyTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username='u9', password='pass12345')
+        self.client = Client()
+        self.client.login(username='u9', password='pass12345')
+
+    def test_cannot_register_another_users_storage_key(self):
+        res = self.client.post('/api/projects/assets/', data={
+            'name': 'x.mp4', 'type': 'video', 'storage_key': 'uploads/999999/stolen.mp4',
+        }, content_type='application/json')
+        self.assertEqual(res.status_code, 400)
+
+    def test_own_storage_key_accepted(self):
+        res = self.client.post('/api/projects/assets/', data={
+            'name': 'x.mp4', 'type': 'video', 'storage_key': f'uploads/{self.user.id}/abc.mp4',
+        }, content_type='application/json')
+        self.assertEqual(res.status_code, 201)
+
