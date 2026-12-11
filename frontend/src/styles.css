@@ -114,6 +114,7 @@ a { color: var(--text); text-decoration: none; }
 .track-row:nth-child(even) .track-lane { background: var(--timeline-track-alt); }
 .clip { position: absolute; top: 6px; bottom: 6px; border-radius: 8px; border: 1px solid var(--border-strong); background: #2a2a2a; color: var(--text); padding: 6px 8px; font-size: 11px; overflow: hidden; cursor: pointer; }
 .clip.selected { outline: 2px solid #f5f5f5; outline-offset: 0; }
+.clip.dragging { z-index: 20; outline: 2px solid var(--accent); box-shadow: 0 8px 22px rgba(0,0,0,0.55); }
 .clip.video { background: #2f2f2f; }
 .clip.audio { background: #262626; }
 .clip-handle { position:absolute; top:0; bottom:0; width:8px; z-index:3; cursor: ew-resize; background: rgba(255,255,255,0.08); }

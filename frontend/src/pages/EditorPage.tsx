@@ -109,7 +109,8 @@ export default function EditorPage() {
     ctx.fillRect(0, 0, w, h)
     const hiddenIds = new Set(edlNow.tracks.filter(tr => tr.hidden).map(tr => tr.id))
     const clips = edlNow.tracks.flatMap(tr => tr.clips.map(c => ({ ...c, trackKind: tr.kind } as any)))
-    const ordered = clips.filter(c => t >= c.start && t < c.end && !hiddenIds.has(c.track)).sort((a: any, b: any) => (a.track === 'V2' ? 2 : 1) - (b.track === 'V2' ? 2 : 1))
+    const rank = new Map(edlNow.tracks.map((tr, i) => [tr.id, edlNow.tracks.length - i]))
+    const ordered = clips.filter(c => t >= c.start && t < c.end && !hiddenIds.has(c.track)).sort((a: any, b: any) => (rank.get(a.track) || 0) - (rank.get(b.track) || 0))
     for (const c of ordered) {
       const local = t - c.start
       if (c.type === 'video') {
@@ -318,6 +319,31 @@ export default function EditorPage() {
       if (drag.mode === 'move') {
         const newStart = Math.max(0, snapToTargets(drag.origStart + dt))
         const dur = drag.origEnd - drag.origStart
+        // Dragging vertically onto another track moves the clip there
+        // (CapCut-style track stacking), keeping the horizontal position.
+        const rows = [...document.querySelectorAll('.track-row')]
+        const row = rows.find(r => { const rc = r.getBoundingClientRect(); return e.clientY >= rc.top && e.clientY <= rc.bottom })
+        const targetId = row?.getAttribute('data-track-id') || undefined
+        const targetTrack = targetId ? edlNow.tracks.find(t => t.id === targetId) : undefined
+        const clipIsAudio = clip.type === 'audio'
+        if (targetId && targetId !== clip.track && targetTrack && ((targetTrack.kind === 'audio') === clipIsAudio)) {
+          const next = cloneEdl(edlNow)
+          const srcTrack = next.tracks.find(t => t.id === clip.track)
+          const dstTrack = next.tracks.find(t => t.id === targetId)
+          if (srcTrack && dstTrack) {
+            const idx = srcTrack.clips.findIndex(c => c.id === clip.id)
+            if (idx >= 0) {
+              const [moved] = srcTrack.clips.splice(idx, 1)
+              moved.track = targetId
+              moved.start = newStart
+              moved.end = newStart + dur
+              dstTrack.clips.push(moved)
+              dstTrack.clips.sort((a, b) => a.start - b.start)
+              useEditorStore.getState().applyEdl(next)
+              return
+            }
+          }
+        }
         updateClip(drag.clipId, { start: newStart, end: newStart + dur })
       } else if (drag.mode === 'trimStart') {
         const newStart = Math.min(drag.origEnd - 0.2, Math.max(0, snapToTargets(drag.origStart + dt)))
@@ -386,12 +412,36 @@ export default function EditorPage() {
     } catch (e: any) { setErr(e.message || 'Sound effect generation failed') }
   }
 
-  function addAssetToTimeline(asset: any, trackId?: string) {
+  function addAssetToTimeline(asset: any, trackId?: string, mode: 'append' | 'overlay' = 'append') {
     const kind = asset.type
-    const tId = trackId || (kind === 'audio' ? 'A1' : 'V1')
-    const start = edl.duration_seconds || 0
+    const topVideoTrackId = edl.tracks.find(t => t.kind === 'video')?.id || 'V1'
+    const tId = trackId || (mode === 'overlay'
+      ? (kind === 'audio' ? 'A1' : topVideoTrackId)
+      : (kind === 'audio' ? 'A1' : 'V1'))
+    const start = mode === 'overlay' ? playhead : (edl.duration_seconds || 0)
     const dur = kind === 'image' ? 5 : Math.max(1, asset.duration_seconds || 5)
     addClip(tId, normalizeClip({ id: uid('clip'), type: kind, track: tId, name: asset.name, start, end: start + dur, sourceStart: 0, sourceEnd: dur, assetId: asset.id, storageKey: asset.storage_key, src: asset.url, x:0,y:0,scale:1,opacity:1,rotation:0,speed:1,volume:1 }, tId))
+  }
+
+  function addTrack(kind: 'video' | 'audio') {
+    const st = useEditorStore.getState()
+    const next = cloneEdl(st.edl)
+    const count = next.tracks.filter(t => t.kind === kind).length
+    const track = { id: uid(kind === 'video' ? 'V' : 'A'), kind, label: kind === 'video' ? `Video ${count + 1} (overlay)` : `Audio ${count + 1}`, clips: [] as any[] }
+    if (kind === 'video') {
+      const idx = next.tracks.findIndex(t => t.kind === 'video')
+      next.tracks.splice(idx < 0 ? 0 : idx, 0, track)
+    } else {
+      next.tracks.push(track)
+    }
+    st.applyEdl(next)
+  }
+
+  function deleteTrack(trackId: string) {
+    const st = useEditorStore.getState()
+    const next = cloneEdl(st.edl)
+    next.tracks = next.tracks.filter(t => t.id !== trackId)
+    st.applyEdl(next)
   }
 
   function toggleTrackFlag(trackId: string, key: 'muted' | 'solo' | 'hidden') {
@@ -492,7 +542,7 @@ export default function EditorPage() {
             <div className="panel-drawer">
               <div className="panel-header"><span>{SIDEBAR.find(s=>s.id===panel)?.label}</span><button className="btn btn-ghost" onClick={()=>setPanel('')}>×</button></div>
               <div className="panel-body">
-                {panel === 'media' && <MediaPanel onUpload={handleUpload} assets={edl.assets} onAdd={addAssetToTimeline} />}
+                {panel === 'media' && <MediaPanel onUpload={handleUpload} assets={edl.assets} onAdd={(a: any)=>addAssetToTimeline(a)} onOverlay={(a: any)=>addAssetToTimeline(a, undefined, 'overlay')} />}
                 {panel === 'text' && <TextPanel onAdd={addTextClip} selected={selectedClip} onChange={updateClip} />}
                 {panel === 'captions' && <CaptionsPanel edl={edl} onAddCaption={(t: string,s: number,e: number)=>{ addClip('V2', normalizeClip({id:uid('cap'),type:'caption',track:'V2',name:'Caption',start:s,end:e,text:t,fontFamily:'Inter',fontSize:42,color:'#f5f5f5',background:'rgba(0,0,0,0.65)',x:0,y:300,scale:1,opacity:1,rotation:0,speed:1,volume:1},'V2')) }} onAuto={autoCaptionsFromVideo} />}
                 {panel === 'stickers' && <StickersPanel onAdd={(label)=>addClip('V2', normalizeClip({id:uid('stk'),type:'sticker',track:'V2',name:label,start:playhead,end:playhead+3,text:label,fontSize:72,x:0,y:0,scale:1,opacity:1,rotation:0,speed:1,volume:1,color:'#f5f5f5'},'V2'))} onUploadSticker={(f: File)=>handleUpload(f,'image','V2',true)} />}
@@ -578,6 +628,8 @@ export default function EditorPage() {
             <button className="btn btn-ghost" onClick={rippleDeleteSelected} title="Delete selected clip and close the gap on its track">Ripple del</button>
             <button className="btn btn-ghost" onClick={addMarkerAtPlayhead} title="Add marker at playhead (M)">◆ Marker</button>
             <button className={`btn btn-ghost${snapOn ? ' toggle-on' : ''}`} onClick={()=>setSnapOn(!snapOn)} title="Snap clip drags/trims to playhead and clip edges">Snap</button>
+            <button className="btn btn-ghost" onClick={()=>addTrack('video')} title="Add a new video/overlay track on top">+ Video</button>
+            <button className="btn btn-ghost" onClick={()=>addTrack('audio')} title="Add a new audio track">+ Audio</button>
             <button className="btn btn-ghost" onClick={()=>setShowShortcuts(true)} title="Keyboard shortcuts">?</button>
           </div>
           {(edl.markers || []).length > 0 && (
@@ -601,7 +653,7 @@ export default function EditorPage() {
               ))}
             </div>
             {edl.tracks.map(track => (
-              <div key={track.id} className={`track-row ${track.kind==='audio'?'audio':''}`}>
+              <div key={track.id} className={`track-row ${track.kind==='audio'?'audio':''}`} data-track-id={track.id}>
                 <div className="track-label">
                   <span>{track.label}</span>
                   <div className="track-tools">
@@ -610,6 +662,9 @@ export default function EditorPage() {
                       <button className={`track-tool${track.solo ? ' on' : ''}`} title="Solo track" onClick={e=>{e.stopPropagation(); toggleTrackFlag(track.id,'solo')}}>S</button>
                     </>) : (
                       <button className={`track-tool${track.hidden ? ' on' : ''}`} title="Hide/show track" onClick={e=>{e.stopPropagation(); toggleTrackFlag(track.id,'hidden')}}>👁</button>
+                    )}
+                    {!['V2','V1','A1','A2'].includes(track.id) && track.clips.length === 0 && (
+                      <button className="track-tool" title="Delete empty track" onClick={e=>{e.stopPropagation(); deleteTrack(track.id)}}>✕</button>
                     )}
                   </div>
                 </div>
@@ -620,7 +675,7 @@ export default function EditorPage() {
                     const w = Math.max(20, (clip.end-clip.start)*zoom)
                     return (
                       <div key={clip.id}
-                        className={`clip ${track.kind} ${selectedClipId===clip.id?'selected':''}`}
+                        className={`clip ${track.kind} ${selectedClipId===clip.id?'selected':''} ${drag?.clipId===clip.id?'dragging':''}`}
                         style={{left: clip.start*zoom, width: w, backgroundImage: clip.type==='video' && thumb ? `linear-gradient(rgba(0,0,0,0.35),rgba(0,0,0,0.35)), url(${thumb})` : undefined, backgroundSize:'cover', backgroundPosition:'center'}}
                         onMouseDown={(e)=>startDragClip(e, clip, 'move')}
                         onClick={(e)=>{e.stopPropagation(); selectClip(clip.id)}}
@@ -673,7 +728,7 @@ function WaveMini({samples, width, height}:{samples:number[]; width:number; heig
   </svg>
 }
 
-function MediaPanel({ onUpload, assets, onAdd }: { onUpload: (f:File, kind:'video'|'image'|'audio')=>void; assets:any[]; onAdd:(a:any)=>void }) {
+function MediaPanel({ onUpload, assets, onAdd, onOverlay }: { onUpload: (f:File, kind:'video'|'image'|'audio')=>void; assets:any[]; onAdd:(a:any)=>void; onOverlay:(a:any)=>void }) {
   return (
     <div className="stack">
       <label className="btn btn-secondary" style={{cursor:'pointer'}}>Upload video<input type="file" accept="video/mp4,video/webm,video/quicktime" style={{display:'none'}} onChange={e=>{const f=e.target.files?.[0]; if(f) onUpload(f,'video'); e.currentTarget.value=''}} /></label>
@@ -687,10 +742,14 @@ function MediaPanel({ onUpload, assets, onAdd }: { onUpload: (f:File, kind:'vide
             <div style={{fontSize:12, fontWeight:500, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{a.name}</div>
             <div className="muted" style={{fontSize:11}}>{a.type} {a.duration_seconds?` ${Math.round(a.duration_seconds)}s`:''}</div>
           </div>
-          <button className="btn btn-ghost" onClick={()=>onAdd(a)}>Add</button>
+          <div className="row" style={{gap:4}}>
+            <button className="btn btn-ghost" onClick={()=>onAdd(a)} title="Append to the timeline end">Add</button>
+            <button className="btn btn-ghost" onClick={()=>onOverlay(a)} title={a.type === 'audio' ? 'Place at the playhead on A1' : 'Overlay at the playhead on the top video track'}>{a.type === 'audio' ? 'At ⏵' : 'Overlay'}</button>
+          </div>
         </div>
       ))}
       {assets.length===0 && <div className="muted" style={{fontSize:12}}>No media yet.</div>}
+      <div className="muted" style={{fontSize:12}}>Tip: drag any clip up/down between tracks to stack it as an overlay, or use + Video to add a new overlay track.</div>
     </div>
   )
 }
@@ -875,7 +934,7 @@ function AudioPanel({ onUpload, assets, onAdd, onSfx }: any) {
         ))}
       </div>
       <div className="divider" />
-      {assets.map((a:any)=> (<div key={a.id} className="list-row" style={{padding:10}}><div style={{fontSize:12}}>{a.name}</div><button className="btn btn-ghost" onClick={()=>onAdd(a,'A1')}>Add</button></div>))}
+      {assets.map((a:any)=> (<div key={a.id} className="list-row" style={{padding:10}}><div style={{fontSize:12}}>{a.name}</div><div className="row" style={{gap:4}}><button className="btn btn-ghost" onClick={()=>onAdd(a,'A1')}>Add</button><button className="btn btn-ghost" onClick={()=>onAdd(a,'A1','overlay')} title="Place at the playhead">At ⏵</button></div></div>))}
     </div>
   )
 }
