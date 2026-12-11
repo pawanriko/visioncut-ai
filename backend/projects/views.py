@@ -223,6 +223,17 @@ def project_autosave(request, project_id):
     if 'duration_seconds' in edl:
         try: p.duration_seconds = max(0.0, float(edl['duration_seconds']))
         except Exception: pass
+    # Keep project columns in sync so reloads restore the exact canvas size
+    # (loadProject prefers the column over the EDL aspect).
+    if edl.get('aspect_ratio') in {Project.ASPECT_16_9, Project.ASPECT_9_16, Project.ASPECT_1_1}:
+        p.aspect_ratio = edl['aspect_ratio']
+        dims = {Project.ASPECT_16_9: (1920, 1080), Project.ASPECT_9_16: (1080, 1920), Project.ASPECT_1_1: (1080, 1080)}[p.aspect_ratio]
+        p.width, p.height = dims
+        try:
+            if int(edl.get('width') or 0) > 0 and int(edl.get('height') or 0) > 0:
+                p.width, p.height = int(edl['width']), int(edl['height'])
+        except Exception:
+            pass
     p.save()
     return JsonResponse({'ok': True, 'edl_version': p.edl_version, 'updated_at': p.updated_at.isoformat()})
 

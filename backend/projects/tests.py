@@ -49,6 +49,16 @@ class ProjectAutosaveTests(TestCase):
         self.assertEqual(self.project.name, 'Renamed')
         self.assertEqual(self.project.duration_seconds, 12)
 
+    def test_autosave_syncs_aspect_ratio_to_project(self):
+        res = self.client.post(f'/api/projects/{self.project.id}/autosave/', data={
+            'edl': {'version': 1, 'tracks': [], 'duration_seconds': 5, 'aspect_ratio': '9:16', 'width': 1080, 'height': 1920},
+            'edl_version': self.project.edl_version,
+        }, content_type='application/json')
+        self.assertEqual(res.status_code, 200)
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.aspect_ratio, '9:16')
+        self.assertEqual((self.project.width, self.project.height), (1080, 1920))
+
     def test_autosave_conflict(self):
         res = self.client.post(f'/api/projects/{self.project.id}/autosave/', data={
             'edl': {'version':1,'tracks':[]}, 'edl_version': 999
