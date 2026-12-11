@@ -321,7 +321,8 @@ async function drawFrame(ctx: CanvasRenderingContext2D, clips: any[], mediaMap: 
       const el = mediaMap.get(c.id) as HTMLVideoElement | undefined
       if (el) {
         const speed = c.speed && c.speed > 0 ? c.speed : 1
-        const srcTime = (c.sourceStart || 0) + local * speed
+        const maxSrc = (c.sourceEnd ?? ((c.sourceStart || 0) + (c.end - c.start) * speed))
+        const srcTime = Math.min(maxSrc, (c.sourceStart || 0) + local * speed)
         await seekVideo(el, srcTime)
         drawClipToCanvas(ctx, c, el, w, h, local)
       }

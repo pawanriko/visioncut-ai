@@ -136,7 +136,8 @@ export default function EditorPage() {
         const el = mediaCache.current.get(c.id) as HTMLVideoElement | undefined
         if (el) {
           const speed = c.speed && c.speed > 0 ? c.speed : 1
-          const srcTime = (c.sourceStart || 0) + local * speed
+          const maxSrc = (c.sourceEnd ?? ((c.sourceStart || 0) + (c.end - c.start) * speed))
+          const srcTime = Math.min(maxSrc, (c.sourceStart || 0) + local * speed)
           if (Math.abs(el.currentTime - srcTime) > 0.25) { try { el.currentTime = Math.max(0, srcTime) } catch {} }
           if (playing) { el.play().catch(()=>{}) } else { el.pause() }
           drawClipToCanvas(ctx, c, el, w, h, local)

@@ -112,7 +112,18 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
     const edl = cloneEdl(get().edl)
     for (const t of edl.tracks) {
       const c = t.clips.find(x => x.id === clipId)
-      if (c) { Object.assign(c, patch); if (c.end <= c.start) c.end = c.start + 0.1 }
+      if (c) {
+        Object.assign(c, patch)
+        // Keep timeline duration consistent with source/speed when speed changes.
+        if (patch.speed != null) {
+          const speed = Number(c.speed) || 1
+          const srcDur = Math.max(0.1, (Number(c.sourceEnd ?? 0) - Number(c.sourceStart ?? 0)) || (c.end - c.start))
+          if (c.type === 'video' || c.type === 'audio') {
+            c.end = c.start + srcDur / Math.max(0.1, speed)
+          }
+        }
+        if (c.end <= c.start) c.end = c.start + 0.1
+      }
     }
     get().applyEdl(edl)
   },
@@ -144,18 +155,27 @@ export const useEditorStore = create<EditorStore>((set, get) => ({
   splitAtPlayhead: () => {
     const { edl, playhead, selectedClipId } = get()
     const next = cloneEdl(edl)
-    for (const t of next.tracks) {
-      const idx = t.clips.findIndex(c => c.id === selectedClipId || (playhead > c.start + 0.05 && playhead < c.end - 0.05))
-      if (idx >= 0) {
-        const c = t.clips[idx]
-        if (!(playhead > c.start + 0.05 && playhead < c.end - 0.05)) continue
-        const right: Clip = { ...c, id: uid('clip'), start: playhead, sourceStart: (c.sourceStart || 0) + (playhead - c.start) * (c.speed || 1) }
-        const left: Clip = { ...c, end: playhead, sourceEnd: (c.sourceStart || 0) + (playhead - c.start) * (c.speed || 1) }
-        t.clips.splice(idx, 1, left, right)
-        get().applyEdl(next)
-        set({ selectedClipId: right.id })
-        return
+    // Prefer the selected clip when playhead is inside it; otherwise split the clip under playhead.
+    const findSplittable = (onlySelected: boolean) => {
+      for (const t of next.tracks) {
+        const idx = t.clips.findIndex(c => {
+          const inside = playhead > c.start + 0.05 && playhead < c.end - 0.05
+          if (!inside) return false
+          return onlySelected ? c.id === selectedClipId : true
+        })
+        if (idx >= 0) return { t, idx }
       }
+      return null
+    }
+    const found = (selectedClipId ? findSplittable(true) : null) || findSplittable(false)
+    if (found) {
+      const { t, idx } = found
+      const c = t.clips[idx]
+      const right: Clip = { ...c, id: uid('clip'), start: playhead, sourceStart: (c.sourceStart || 0) + (playhead - c.start) * (c.speed || 1) }
+      const left: Clip = { ...c, end: playhead, sourceEnd: (c.sourceStart || 0) + (playhead - c.start) * (c.speed || 1) }
+      t.clips.splice(idx, 1, left, right)
+      get().applyEdl(next)
+      set({ selectedClipId: right.id })
     }
   },
 
