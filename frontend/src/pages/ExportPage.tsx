@@ -47,6 +47,8 @@ export default function ExportPage() {
       const ext = blob.type.includes('mp4') ? 'mp4' : (blob.type.includes('webm') ? 'webm' : 'mp4')
       a.download = `${(edl.name||'export').replace(/[^a-z0-9-_ ]/gi,'_')}.${ext}`
       document.body.appendChild(a); a.click(); a.remove()
+      setDownloadUrl(url)
+      ;(window as any).__lastExportExt = ext
       setMsg(`Export complete. ${ext.toUpperCase()} downloaded (no watermark).`)
     } catch(e:any) {
       if (e?.message === 'canceled') setErr('Export canceled.')
@@ -97,7 +99,7 @@ export default function ExportPage() {
             {running && <button className="btn btn-secondary" onClick={()=>{cancelRef.current=true}}>Cancel</button>}
           </div>
           {(running || progress>0) && <div style={{marginTop:12}}><div className="progress"><div className="progress-fill" style={{width:`${progress}%`}} /></div><div className="muted" style={{fontSize:12, marginTop:6}}>{progress}%</div></div>}
-          {downloadUrl && <div style={{marginTop:12}}><a className="btn btn-secondary" href={downloadUrl} download={`${(edl.name||'export').replace(/[^a-z0-9-_ ]/gi,'_')}.mp4`}>Download export</a></div>}
+          {downloadUrl && <div style={{marginTop:12}}><a className="btn btn-secondary" href={downloadUrl} download={`${(edl.name||'export').replace(/[^a-z0-9-_ ]/gi,'_')}.${(window as any).__lastExportExt || 'mp4'}`}>Download export</a></div>}
         </div>
 
         <div className="card" style={{padding:20}}>
