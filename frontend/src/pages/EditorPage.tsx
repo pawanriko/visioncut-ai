@@ -38,6 +38,10 @@ export default function EditorPage() {
   const [drag, setDrag] = useState<{clipId:string; mode:'move'|'trimStart'|'trimEnd'; startX:number; origStart:number; origEnd:number; origSourceStart:number} | null>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const scopeRef = useRef<HTMLCanvasElement>(null)
+  const pinRef = useRef<HTMLDivElement>(null)
+  const seekRef = useRef<HTMLInputElement>(null)
+  const timecodeRef = useRef<HTMLSpanElement>(null)
+  const playingRef = useRef(false)
   const mediaCache = useRef<Map<string, HTMLVideoElement | HTMLImageElement>>(new Map())
   const waveformCache = useRef<Map<string, number[]>>(new Map())
   const thumbCache = useRef<Map<string, string>>(new Map())
@@ -88,23 +92,90 @@ export default function EditorPage() {
     return () => window.removeEventListener('keydown', onKey)
   }, [setPlaying, splitAtPlayhead, deleteSelected, undo, redo, duplicateSelected, setPlayhead])
 
+  // Imperative preview draw (shared by the React effect when paused/seeking
+  // and by the playback rAF loop when playing — the loop must not trigger a
+  // full React re-render per frame, which made the playhead pin laggy).
+  function drawPreviewAt(t: number) {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const edlNow = useEditorStore.getState().edl
+    const w = edlNow.width || 1920
+    const h = edlNow.height || 1080
+    if (canvas.width !== w) canvas.width = w
+    if (canvas.height !== h) canvas.height = h
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return
+    ctx.fillStyle = '#000'
+    ctx.fillRect(0, 0, w, h)
+    const hiddenIds = new Set(edlNow.tracks.filter(tr => tr.hidden).map(tr => tr.id))
+    const clips = edlNow.tracks.flatMap(tr => tr.clips.map(c => ({ ...c, trackKind: tr.kind } as any)))
+    const ordered = clips.filter(c => t >= c.start && t < c.end && !hiddenIds.has(c.track)).sort((a: any, b: any) => (a.track === 'V2' ? 2 : 1) - (b.track === 'V2' ? 2 : 1))
+    for (const c of ordered) {
+      const local = t - c.start
+      if (c.type === 'video') {
+        const el = mediaCache.current.get(c.id) as HTMLVideoElement | undefined
+        if (el) {
+          const speed = c.speed && c.speed > 0 ? c.speed : 1
+          const maxSrc = (c.sourceEnd ?? ((c.sourceStart || 0) + (c.end - c.start) * speed))
+          const srcTime = Math.min(maxSrc, (c.sourceStart || 0) + local * speed)
+          if (Math.abs(el.currentTime - srcTime) > 0.25) { try { el.currentTime = Math.max(0, srcTime) } catch {} }
+          if (playingRef.current) { el.play().catch(() => {}) } else { el.pause() }
+          drawClipToCanvas(ctx, c, el, w, h, local, { backgroundMode: edlNow.backgroundMode || 'black' })
+        }
+      } else if (c.type === 'image') {
+        const el = mediaCache.current.get(c.id) as HTMLImageElement | undefined
+        drawClipToCanvas(ctx, c, el || null, w, h, local, { backgroundMode: edlNow.backgroundMode || 'black' })
+      } else if (c.type === 'effect') {
+        drawClipToCanvas(ctx, c, null, w, h, local)
+      } else if (c.type === 'text' || c.type === 'caption' || c.type === 'sticker') {
+        const scaled = { ...c, fontSize: (c.fontSize || 48) }
+        drawClipToCanvas(ctx, scaled, null, w, h, local)
+      }
+    }
+    for (const c of edlNow.tracks.flatMap(tr => tr.clips)) {
+      if (c.type === 'video') {
+        const el = mediaCache.current.get(c.id) as HTMLVideoElement | undefined
+        if (el && !(t >= c.start && t < c.end)) { try { el.pause() } catch {} }
+      }
+    }
+  }
+
   useEffect(() => {
-    if (!playing) return
+    if (!playing) { playingRef.current = false; return }
+    playingRef.current = true
     let raf = 0
     let last = performance.now()
+    let cur = useEditorStore.getState().playhead
+    let written = cur
+    const syncDom = (t: number) => {
+      const st = useEditorStore.getState()
+      if (pinRef.current) pinRef.current.style.left = `${140 + t * st.zoom}px`
+      if (seekRef.current) seekRef.current.value = String(t)
+      if (timecodeRef.current) timecodeRef.current.textContent = `${formatTimecode(t)} / ${formatTimecode(st.edl.duration_seconds || 0)}`
+    }
     const tick = (now: number) => {
       const dt = (now - last) / 1000
       last = now
+      const st = useEditorStore.getState()
+      if (st.playhead !== written) cur = st.playhead // external seek while playing
       const rate = shuttle || 1
-      const next = useEditorStore.getState().playhead + dt * rate
-      const dur = useEditorStore.getState().edl.duration_seconds || 0
-      if (rate < 0 && next <= 0) { setPlayhead(0); setPlaying(false); setShuttle(0); return }
-      if (dur > 0 && next >= dur) { setPlayhead(dur); setPlaying(false); setShuttle(0); return }
-      setPlayhead(Math.max(0, next))
+      cur += dt * rate
+      const dur = st.edl.duration_seconds || 0
+      if (rate < 0 && cur <= 0) { cur = 0; syncDom(cur); drawPreviewAt(cur); written = 0; setPlayhead(0); setPlaying(false); setShuttle(0); return }
+      if (dur > 0 && cur >= dur) { cur = dur; syncDom(cur); drawPreviewAt(cur); written = dur; setPlayhead(dur); setPlaying(false); setShuttle(0); return }
+      cur = Math.max(0, cur)
+      syncDom(cur)
+      drawPreviewAt(cur)
       raf = requestAnimationFrame(tick)
     }
+    syncDom(cur)
     raf = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(raf)
+    return () => {
+      cancelAnimationFrame(raf)
+      playingRef.current = false
+      written = cur
+      setPlayhead(cur)
+    }
   }, [playing, shuttle, setPlayhead, setPlaying])
 
   // Live RGB histogram scopes (DaVinci-style), sampled from the preview canvas.
@@ -173,48 +244,17 @@ export default function EditorPage() {
   }, [edl])
 
   useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    const w = edl.width || 1920
-    const h = edl.height || 1080
-    if (canvas.width !== w) canvas.width = w
-    if (canvas.height !== h) canvas.height = h
-    const ctx = canvas.getContext('2d')!
-    ctx.fillStyle = '#000'
-    ctx.fillRect(0,0,w,h)
-    const t = playhead
-    const hiddenIds = new Set(edl.tracks.filter(tr => tr.hidden).map(tr => tr.id))
-    const clips = edl.tracks.flatMap(tr => tr.clips.map(c => ({...c, trackKind: tr.kind} as any)))
-    const ordered = clips.filter(c => t >= c.start && t < c.end && !hiddenIds.has(c.track)).sort((a:any,b:any)=> (a.track==='V2'?2:1)-(b.track==='V2'?2:1))
-    for (const c of ordered) {
-      const local = t - c.start
-      if (c.type === 'video') {
-        const el = mediaCache.current.get(c.id) as HTMLVideoElement | undefined
-        if (el) {
-          const speed = c.speed && c.speed > 0 ? c.speed : 1
-          const maxSrc = (c.sourceEnd ?? ((c.sourceStart || 0) + (c.end - c.start) * speed))
-          const srcTime = Math.min(maxSrc, (c.sourceStart || 0) + local * speed)
-          if (Math.abs(el.currentTime - srcTime) > 0.25) { try { el.currentTime = Math.max(0, srcTime) } catch {} }
-          if (playing) { el.play().catch(()=>{}) } else { el.pause() }
-          drawClipToCanvas(ctx, c, el, w, h, local, { backgroundMode: edl.backgroundMode || 'black' })
-        }
-      } else if (c.type === 'image') {
-        const el = mediaCache.current.get(c.id) as HTMLImageElement | undefined
-        drawClipToCanvas(ctx, c, el || null, w, h, local, { backgroundMode: edl.backgroundMode || 'black' })
-      } else if (c.type === 'effect') {
-        drawClipToCanvas(ctx, c, null, w, h, local)
-      } else if (c.type === 'text' || c.type === 'caption' || c.type === 'sticker') {
-        const scaled = { ...c, fontSize: (c.fontSize || 48) }
-        drawClipToCanvas(ctx, scaled, null, w, h, local)
-      }
-    }
-    for (const c of edl.tracks.flatMap(tr=>tr.clips)) {
-      if (c.type === 'video') {
-        const el = mediaCache.current.get(c.id) as HTMLVideoElement | undefined
-        if (el && !(t >= c.start && t < c.end)) { try { el.pause() } catch {} }
-      }
-    }
+    // While playing, the imperative rAF loop owns the canvas + pin (no
+    // per-frame React re-render). This path handles pause/seek/edits.
+    if (playingRef.current) return
+    drawPreviewAt(playhead)
   }, [edl, playhead, playing, thumbTick])
+
+  // Pin position while paused/seeking (imperative loop drives it during play).
+  useEffect(() => {
+    if (playingRef.current) return
+    if (pinRef.current) pinRef.current.style.left = `${140 + playhead * zoom}px`
+  }, [playhead, zoom])
 
   useEffect(() => {
     const mutedIds = new Set(edl.tracks.filter(tr => tr.muted).map(tr => tr.id))
@@ -489,8 +529,8 @@ export default function EditorPage() {
               </div>
               <div className="preview-controls">
                 <button className="btn btn-ghost" onClick={()=>{ setShuttle(0); setPlaying(!playing) }}>{playing?'Pause':'Play'}</button>
-                <input className="seek" type="range" min={0} max={Math.max(edl.duration_seconds, 1)} step={0.01} value={playhead} onChange={e=>setPlayhead(Number(e.target.value))} />
-                <span className="timecode">{formatTimecode(playhead)} / {formatTimecode(edl.duration_seconds || 0)}</span>
+                <input ref={seekRef} className="seek" type="range" min={0} max={Math.max(edl.duration_seconds, 1)} step={0.01} value={playhead} onChange={e=>setPlayhead(Number(e.target.value))} />
+                <span ref={timecodeRef} className="timecode">{formatTimecode(playhead)} / {formatTimecode(edl.duration_seconds || 0)}</span>
                 <button className={`btn btn-ghost${showScopes ? ' toggle-on' : ''}`} onClick={()=>setShowScopes(!showScopes)} title="Live RGB histogram scopes">Scopes</button>
                 <select value={edl.aspect_ratio} onChange={e=>{
                   const r = e.target.value as any
@@ -551,7 +591,7 @@ export default function EditorPage() {
             </div>
           )}
           <div className="timeline-body" onClick={onTimelineClick}>
-            <div className="playhead-line" style={{left: 140 + playhead * zoom}} />
+            <div ref={pinRef} className="playhead-line" style={{left: 140 + playhead * zoom}} />
             <div className="ruler" style={{width: Math.max(800, (edl.duration_seconds+30)*zoom)}}>
               {Array.from({length: Math.ceil((edl.duration_seconds+30)/5)+1}, (_,i)=>i*5).map(sec => (
                 <div key={sec} style={{position:'absolute',left:sec*zoom,top:0,bottom:0,borderLeft:'1px solid #2a2a2a',paddingLeft:4,fontSize:10,color:'#6b6b6b'}}>{sec}s</div>
