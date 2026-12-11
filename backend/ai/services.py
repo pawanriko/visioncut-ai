@@ -726,6 +726,51 @@ def _probe_duration(path: str) -> float:
     return 0.0
 
 
-def build_caption_lines(words):
-    # placeholder for compatibility
-    return []
+def build_caption_lines(words, *, max_chars: int = 28, max_duration: float = 2.2) -> list[dict]:
+    """Group word timestamps into short, readable caption lines.
+
+    Returns ``[{'start': float, 'end': float, 'text': str}, ...]`` sorted by
+    start time. Words with no usable text/timing are skipped; a word whose
+    end precedes its start is given a short minimum duration so downstream
+    SRT writers never emit zero-length cues.
+    """
+    cleaned: list[dict] = []
+    for word in words or []:
+        if not isinstance(word, dict):
+            continue
+        text = str(word.get('word') or word.get('text') or '').strip()
+        if not text:
+            continue
+        try:
+            start = float(word.get('start', 0) or 0)
+            end = float(word.get('end', start) or start)
+        except (TypeError, ValueError):
+            continue
+        if end <= start:
+            end = start + 0.3
+        cleaned.append({'start': start, 'end': end, 'word': text})
+    cleaned.sort(key=lambda w: (w['start'], w['end']))
+
+    lines: list[dict] = []
+    current: list[str] = []
+    line_start: float | None = None
+    last_end = 0.0
+
+    def flush() -> None:
+        nonlocal current, line_start, last_end
+        text = ' '.join(current).strip()
+        if text and line_start is not None:
+            lines.append({'start': float(line_start), 'end': float(max(last_end, line_start + 0.3)), 'text': text})
+        current = []
+        line_start = None
+
+    for word in cleaned:
+        if line_start is None:
+            line_start = word['start']
+        current.append(word['word'])
+        last_end = word['end']
+        text = ' '.join(current).strip()
+        if len(text) >= max_chars or (last_end - line_start) >= max_duration or text.endswith(('.', '!', '?')):
+            flush()
+    flush()
+    return lines

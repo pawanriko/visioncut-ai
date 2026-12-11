@@ -1,6 +1,7 @@
 ﻿from __future__ import annotations
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import math
@@ -139,8 +140,9 @@ def _render_candidate(job: AutoCutJob, src_path: str, transcript: dict, cand: di
     # silence removal inside segment
     clean_path = os.path.join(tmpdir, f'cand_{idx}_clean.mp4')
     silence_intervals = detect_silence_intervals(seg_path, transcript=transcript, seg_start=start, seg_end=end)
+    keep_segments = None
     if silence_intervals:
-        _cut_silences(seg_path, clean_path, silence_intervals, seg_start=start)
+        keep_segments = _cut_silences(seg_path, clean_path, silence_intervals, seg_start=start)
     else:
         clean_path = seg_path
 
@@ -151,7 +153,7 @@ def _render_candidate(job: AutoCutJob, src_path: str, transcript: dict, cand: di
     # captions (word-level subset)
     captioned_path = os.path.join(tmpdir, f'cand_{idx}_captioned.mp4')
     words = transcript.get('words') or []
-    seg_words = _slice_words(words, start, end, silence_intervals)
+    seg_words = _slice_words(words, start, end, keep_segments)
     srt_path = os.path.join(tmpdir, f'cand_{idx}.srt')
     _write_srt(seg_words, srt_path)
     burn_captions_and_encode(vertical_path, captioned_path, srt_path=srt_path if os.path.exists(srt_path) and os.path.getsize(srt_path)>0 else None)
@@ -273,43 +275,71 @@ def _probe_duration(path: str) -> float:
     return 0.0
 
 
-def _slice_words(words, start, end, silence_intervals):
+def _map_time_through_keep_segments(t: float, keep_segments) -> float:
+    """Map a segment-relative time to its position after silence removal."""
+    if not keep_segments:
+        return max(0.0, t)
+    mapped = 0.0
+    cursor = 0.0
+    for seg_start, seg_end in keep_segments:
+        if t <= seg_start:
+            # Inside the removed stretch before this kept segment: clamp to
+            # the boundary so surviving words keep a sane start time.
+            return mapped
+        if t < seg_end:
+            return mapped + (t - seg_start)
+        mapped += seg_end - seg_start
+        cursor = seg_end
+    return mapped + max(0.0, t - cursor)
+
+
+def _slice_words(words, start, end, keep_segments=None):
+    """Slice transcript words to a segment, remapping times after silence cuts.
+
+    ``keep_segments`` are segment-relative [start, end] intervals that survive
+    silence removal. A word that falls mostly inside a removed silence is
+    dropped; a word straddling a cut keeps its largest surviving fragment.
+    """
     out = []
     for w in words or []:
-        ws = float(w.get('start', 0))
-        we = float(w.get('end', 0))
+        try:
+            ws = float(w.get('start', 0))
+            we = float(w.get('end', ws))
+        except (TypeError, ValueError):
+            continue
         if we < start or ws > end:
             continue
-        # skip words inside removed silence windows (approximate, using original timeline)
-        in_silence = False
-        for s0, s1 in (silence_intervals or []):
-            # silence intervals are relative to segment start in our cutter; transcript is absolute
-            # we keep simple: don't over-filter
-            pass
-        out.append({'start': max(0.0, ws - start), 'end': max(0.0, we - start), 'word': w.get('word','')})
+        rel_start = max(0.0, ws - start)
+        rel_end = min(float(end - start), we - start)
+        if rel_end <= rel_start:
+            continue
+        if keep_segments:
+            best = None
+            for seg_start, seg_end in keep_segments:
+                overlap_start = max(rel_start, seg_start)
+                overlap_end = min(rel_end, seg_end)
+                if overlap_end <= overlap_start:
+                    continue
+                length = overlap_end - overlap_start
+                if best is None or length > best[0]:
+                    best = (length, overlap_start, overlap_end)
+            if best is None:
+                continue
+            _length, rel_start, rel_end = best
+            mapped_start = _map_time_through_keep_segments(rel_start, keep_segments)
+            mapped_end = _map_time_through_keep_segments(rel_end, keep_segments)
+        else:
+            mapped_start, mapped_end = rel_start, rel_end
+        if mapped_end <= mapped_start:
+            mapped_end = mapped_start + 0.3
+        out.append({'start': mapped_start, 'end': mapped_end, 'word': w.get('word', '')})
     return out
 
 
 def _write_srt(words, srt_path: str):
     if not words:
         return
-    # group words into short caption lines
-    lines = []
-    line = []
-    line_start = None
-    last_end = 0
-    for w in words:
-        if line_start is None:
-            line_start = w['start']
-        line.append(w['word'])
-        last_end = w['end']
-        text = ' '.join(line).strip()
-        if len(text) >= 28 or (last_end - line_start) >= 2.2 or text.endswith(('.', '!', '?')):
-            lines.append((line_start, last_end, text))
-            line = []
-            line_start = None
-    if line:
-        lines.append((line_start or 0, last_end, ' '.join(line).strip()))
+    caption_lines = build_caption_lines(words)
 
     def fmt(t):
         ms = int(round(t * 1000))
@@ -319,18 +349,21 @@ def _write_srt(words, srt_path: str):
         return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
 
     with open(srt_path, 'w', encoding='utf-8') as f:
-        for i, (s,e,t) in enumerate(lines, start=1):
+        for i, (s,e,t) in enumerate(((c['start'], c['end'], c['text']) for c in caption_lines), start=1):
             if e <= s: e = s + 0.5
             f.write(f"{i}\n{fmt(s)} --> {fmt(e)}\n{t}\n\n")
 
 
 def _cut_silences(src_path: str, out_path: str, intervals, seg_start=0.0):
-    """Remove silent intervals (relative-to-segment seconds) using ffmpeg trim+concat."""
-    # Build keep segments
+    """Remove silent intervals (relative-to-segment seconds) using ffmpeg trim+concat.
+
+    Returns the kept segment list actually written to ``out_path`` so callers
+    can remap caption word timestamps onto the shortened timeline.
+    """
     duration = _probe_duration(src_path)
     if duration <= 0:
         shutil.copyfile(src_path, out_path)
-        return
+        return [(0.0, 0.0)]
     # normalize/merge
     cleaned = []
     for s,e in intervals:
@@ -357,7 +390,8 @@ def _cut_silences(src_path: str, out_path: str, intervals, seg_start=0.0):
     if duration - cur >= 0.2:
         keep.append((cur, duration))
     if not keep:
-        import shutil; shutil.copyfile(src_path, out_path); return
+        shutil.copyfile(src_path, out_path)
+        return [(0.0, duration)]
     # ffmpeg filter_complex
     v_parts = []
     a_parts = []
@@ -371,6 +405,8 @@ def _cut_silences(src_path: str, out_path: str, intervals, seg_start=0.0):
     filter_complex = ';'.join(filters) + f";{''.join(v_parts)}concat=n={n}:v=1:a=0[v];{''.join(a_parts)}concat=n={n}:v=0:a=1[a]"
     cmd = ['ffmpeg','-y','-i',src_path,'-filter_complex',filter_complex,'-map','[v]','-map','[a]','-c:v','libx264','-preset','veryfast','-crf','23','-c:a','aac',out_path]
     proc = subprocess.run(cmd, capture_output=True, text=True)
-    if proc.returncode != 0:
-        # fallback: no silence cut
-        import shutil; shutil.copyfile(src_path, out_path)
+    if proc.returncode != 0 or not os.path.exists(out_path) or os.path.getsize(out_path) == 0:
+        # fallback: no silence cut (captions then stay on the original timing)
+        shutil.copyfile(src_path, out_path)
+        return [(0.0, duration)]
+    return keep
