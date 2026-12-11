@@ -97,7 +97,7 @@ export default function ExportPage() {
             {running && <button className="btn btn-secondary" onClick={()=>{cancelRef.current=true}}>Cancel</button>}
           </div>
           {(running || progress>0) && <div style={{marginTop:12}}><div className="progress"><div className="progress-fill" style={{width:`${progress}%`}} /></div><div className="muted" style={{fontSize:12, marginTop:6}}>{progress}%</div></div>}
-          {downloadUrl && <div style={{marginTop:12}}><a className="btn btn-secondary" href={downloadUrl} download={`${(edl.name||'export')}.mp4`}>Download export</a></div>}
+          {downloadUrl && <div style={{marginTop:12}}><a className="btn btn-secondary" href={downloadUrl} download={`${(edl.name||'export').replace(/[^a-z0-9-_ ]/gi,'_')}.mp4`}>Download export</a></div>}
         </div>
 
         <div className="card" style={{padding:20}}>

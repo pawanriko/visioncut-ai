@@ -166,7 +166,8 @@ export default function EditorPage() {
       const t = playhead
       if (t >= c.start && t < c.end) {
         const speed = c.speed && c.speed > 0 ? c.speed : 1
-        const srcTime = (c.sourceStart || 0) + (t - c.start) * speed
+        const maxSrc = (c.sourceEnd ?? ((c.sourceStart || 0) + (c.end - c.start) * speed))
+        const srcTime = Math.min(maxSrc, (c.sourceStart || 0) + (t - c.start) * speed)
         if (Math.abs(el.currentTime - srcTime) > 0.25) { try { el.currentTime = Math.max(0, srcTime) } catch {} }
         el.volume = Math.max(0, Math.min(1, c.volume ?? 1))
         el.playbackRate = speed
