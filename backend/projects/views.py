@@ -1,0 +1,304 @@
+﻿from __future__ import annotations
+import json
+import uuid
+from django.http import JsonResponse, HttpRequest
+from django.shortcuts import get_object_or_404
+from django.views.decorators.http import require_http_methods, require_GET, require_POST
+from django.contrib.auth.decorators import login_required
+from django.conf import settings
+
+from .models import Project, Asset
+from .storage import presign_put, presign_get
+
+
+def _json(request: HttpRequest):
+    try:
+        return json.loads(request.body.decode('utf-8') or '{}')
+    except Exception:
+        return {}
+
+
+def _project_payload(p: Project):
+    return {
+        'id': str(p.id),
+        'name': p.name,
+        'aspect_ratio': p.aspect_ratio,
+        'width': p.width,
+        'height': p.height,
+        'fps': p.fps,
+        'duration_seconds': p.duration_seconds,
+        'thumbnail_key': p.thumbnail_key,
+        'edl_version': p.edl_version,
+        'created_at': p.created_at.isoformat(),
+        'updated_at': p.updated_at.isoformat(),
+    }
+
+
+def _asset_payload(a: Asset):
+    url = presign_get(a.storage_key) if a.storage_key else ''
+    return {
+        'id': str(a.id),
+        'project_id': str(a.project_id) if a.project_id else None,
+        'type': a.type,
+        'source': a.source,
+        'name': a.name,
+        'storage_key': a.storage_key,
+        'url': url,
+        'content_type': a.content_type,
+        'size_bytes': a.size_bytes,
+        'duration_seconds': a.duration_seconds,
+        'width': a.width,
+        'height': a.height,
+        'fps': a.fps,
+        'youtube_video_id': a.youtube_video_id,
+        'source_url': a.source_url,
+        'metadata': a.metadata,
+        'created_at': a.created_at.isoformat(),
+    }
+
+
+@login_required
+@require_http_methods(['GET', 'POST'])
+def projects_list_create(request):
+    if request.method == 'GET':
+        qs = Project.objects.filter(owner=request.user).order_by('-updated_at')
+        return JsonResponse({'projects': [_project_payload(p) for p in qs]})
+    data = _json(request)
+    name = (data.get('name') or 'Untitled project').strip()[:200]
+    aspect = data.get('aspect_ratio') or Project.ASPECT_16_9
+    if aspect not in {Project.ASPECT_16_9, Project.ASPECT_9_16, Project.ASPECT_1_1}:
+        aspect = Project.ASPECT_16_9
+    dims = {Project.ASPECT_16_9: (1920,1080), Project.ASPECT_9_16: (1080,1920), Project.ASPECT_1_1: (1080,1080)}[aspect]
+    p = Project.objects.create(owner=request.user, name=name or 'Untitled project', aspect_ratio=aspect, width=dims[0], height=dims[1], edl=default_edl(aspect))
+    return JsonResponse({'project': _project_payload(p)}, status=201)
+
+
+@login_required
+@require_http_methods(['GET', 'PATCH', 'DELETE'])
+def project_detail(request, project_id):
+    p = get_object_or_404(Project, id=project_id, owner=request.user)
+    if request.method == 'GET':
+        data = _project_payload(p)
+        data['edl'] = p.edl
+        return JsonResponse({'project': data})
+    if request.method == 'DELETE':
+        p.delete()
+        return JsonResponse({'ok': True})
+    data = _json(request)
+    if 'name' in data:
+        p.name = (data.get('name') or p.name).strip()[:200] or p.name
+    if 'aspect_ratio' in data and data['aspect_ratio'] in {Project.ASPECT_16_9, Project.ASPECT_9_16, Project.ASPECT_1_1}:
+        p.aspect_ratio = data['aspect_ratio']
+        dims = {Project.ASPECT_16_9: (1920,1080), Project.ASPECT_9_16: (1080,1920), Project.ASPECT_1_1: (1080,1080)}[p.aspect_ratio]
+        p.width, p.height = dims
+    if 'duration_seconds' in data:
+        try: p.duration_seconds = max(0.0, float(data['duration_seconds']))
+        except Exception: pass
+    p.save()
+    return JsonResponse({'project': _project_payload(p)})
+
+
+@login_required
+@require_GET
+def project_edl(request, project_id):
+    p = get_object_or_404(Project, id=project_id, owner=request.user)
+    return JsonResponse({'project_id': str(p.id), 'edl': p.edl, 'edl_version': p.edl_version, 'updated_at': p.updated_at.isoformat()})
+
+
+@login_required
+@require_POST
+def project_autosave(request, project_id):
+    """Autosave the full EDL on every change. Restores exact timeline on reload."""
+    p = get_object_or_404(Project, id=project_id, owner=request.user)
+    data = _json(request)
+    edl = data.get('edl')
+    if not isinstance(edl, dict):
+        return JsonResponse({'error': 'edl must be an object.'}, status=400)
+    # optimistic concurrency: if client sends a version, require match
+    client_version = data.get('edl_version')
+    if client_version is not None and int(client_version) != p.edl_version:
+        return JsonResponse({'error': 'Version conflict. Reload the project.', 'current_version': p.edl_version}, status=409)
+    p.edl = edl
+    p.edl_version = p.edl_version + 1
+    if 'name' in edl and isinstance(edl['name'], str) and edl['name'].strip():
+        p.name = edl['name'].strip()[:200]
+    if 'duration_seconds' in edl:
+        try: p.duration_seconds = max(0.0, float(edl['duration_seconds']))
+        except Exception: pass
+    p.save()
+    return JsonResponse({'ok': True, 'edl_version': p.edl_version, 'updated_at': p.updated_at.isoformat()})
+
+
+def default_edl(aspect_ratio: str) -> dict:
+    return {
+        'version': 1,
+        'aspect_ratio': aspect_ratio,
+        'tracks': [
+            {'id': 'V2', 'kind': 'video', 'label': 'Video 2 (overlays, stickers, text)', 'clips': []},
+            {'id': 'V1', 'kind': 'video', 'label': 'Video 1 (main clips)', 'clips': []},
+            {'id': 'A1', 'kind': 'audio', 'label': 'Audio 1 (music, voiceover)', 'clips': []},
+            {'id': 'A2', 'kind': 'audio', 'label': 'Audio 2 (SFX)', 'clips': []},
+        ],
+        'assets': [],
+        'duration_seconds': 0,
+    }
+
+
+@login_required
+@require_POST
+def upload_url(request):
+    """Return a presigned PUT URL for direct-to-R2 upload (or a local upload fallback marker)."""
+    data = _json(request)
+    filename = (data.get('filename') or 'upload.bin').strip()
+    content_type = (data.get('content_type') or 'application/octet-stream').strip()
+    size_bytes = int(data.get('size_bytes') or 0)
+    kind = (data.get('kind') or 'asset').strip()  # asset|image|audio|video
+    if size_bytes > settings.MAX_UPLOAD_BYTES:
+        return JsonResponse({'error': f'File is too large. Limit is {settings.MAX_UPLOAD_BYTES} bytes.', 'limit_bytes': settings.MAX_UPLOAD_BYTES}, status=400)
+    ext = ('.' + filename.rsplit('.', 1)[-1].lower()) if '.' in filename else ''
+    key = f"uploads/{request.user.id}/{uuid.uuid4().hex}{ext}"
+    url = presign_put(key, content_type=content_type)
+    return JsonResponse({
+        'upload_url': url,
+        'storage_key': key,
+        'method': 'PUT',
+        'headers': {'Content-Type': content_type},
+        'limit_bytes': settings.MAX_UPLOAD_BYTES,
+    })
+
+
+@login_required
+@require_http_methods(['GET', 'POST'])
+def assets_list_create(request):
+    if request.method == 'GET':
+        project_id = request.GET.get('project_id')
+        qs = Asset.objects.filter(owner=request.user)
+        if project_id:
+            qs = qs.filter(project_id=project_id)
+        qs = qs.order_by('-created_at')
+        return JsonResponse({'assets': [_asset_payload(a) for a in qs]})
+
+    data = _json(request)
+    name = (data.get('name') or 'asset').strip()[:255]
+    type_ = (data.get('type') or 'video').strip()
+    if type_ not in {Asset.TYPE_VIDEO, Asset.TYPE_IMAGE, Asset.TYPE_AUDIO}:
+        return JsonResponse({'error': 'Invalid asset type.'}, status=400)
+    source = (data.get('source') or Asset.SOURCE_UPLOAD).strip()
+    project = None
+    project_id = data.get('project_id')
+    if project_id:
+        project = get_object_or_404(Project, id=project_id, owner=request.user)
+    a = Asset.objects.create(
+        owner=request.user,
+        project=project,
+        type=type_,
+        source=source,
+        name=name,
+        storage_key=(data.get('storage_key') or '').strip(),
+        content_type=(data.get('content_type') or '').strip(),
+        size_bytes=int(data.get('size_bytes') or 0),
+        duration_seconds=float(data.get('duration_seconds') or 0),
+        width=int(data.get('width') or 0),
+        height=int(data.get('height') or 0),
+        fps=float(data.get('fps') or 0),
+        source_url=(data.get('source_url') or '').strip(),
+        youtube_video_id=(data.get('youtube_video_id') or '').strip(),
+        youtube_channel_id=(data.get('youtube_channel_id') or '').strip(),
+        metadata=data.get('metadata') or {},
+    )
+    return JsonResponse({'asset': _asset_payload(a)}, status=201)
+
+
+@login_required
+@require_http_methods(['GET', 'DELETE'])
+def asset_detail(request, asset_id):
+    a = get_object_or_404(Asset, id=asset_id, owner=request.user)
+    if request.method == 'GET':
+        return JsonResponse({'asset': _asset_payload(a)})
+    a.delete()
+    return JsonResponse({'ok': True})
+
+
+@login_required
+@require_POST
+def import_youtube_own(request):
+    """Method B: import the user's OWN YouTube video.
+    Allowed ONLY when YouTube OAuth is connected and the video is verified as belonging
+    to that connected channel; otherwise block with a clear error.
+    """
+    from publishing.youtube import get_connected_channel_for_user, verify_video_owned_by_channel, import_youtube_video_to_r2
+    data = _json(request)
+    url = (data.get('url') or '').strip()
+    project_id = data.get('project_id')
+    if not url:
+        return JsonResponse({'error': 'A YouTube link is required.'}, status=400)
+
+    channel = get_connected_channel_for_user(request.user)
+    if not channel:
+        return JsonResponse({
+            'error': 'Connect your YouTube channel first. Own-channel verification is required before importing a YouTube link.',
+            'code': 'youtube_not_connected'
+        }, status=403)
+
+    ok, info = verify_video_owned_by_channel(request.user, channel, url)
+    if not ok:
+        return JsonResponse({
+            'error': info.get('error') or 'This video could not be verified as belonging to your connected YouTube channel. Only your own YouTube videos can be imported by link.',
+            'code': info.get('code', 'not_owner')
+        }, status=403)
+
+    project = None
+    if project_id:
+        project = get_object_or_404(Project, id=project_id, owner=request.user)
+
+    try:
+        asset = import_youtube_video_to_r2(request.user, project, info)
+    except Exception as exc:
+        return JsonResponse({'error': f'Import failed: {exc.__class__.__name__}. Make sure the video is your own and accessible.'}, status=400)
+
+    return JsonResponse({'asset': _asset_payload(asset)}, status=201)
+
+@login_required
+@require_http_methods(['PUT'])
+def local_upload(request, key):
+    """Local-dev fallback when R2 is not configured. Accepts raw bytes."""
+    from django.conf import settings as s
+    import os
+    # key comes from URL; ensure it's under uploads/{user.id}/
+    prefix = f"uploads/{request.user.id}/"
+    if not key.startswith(prefix):
+        return JsonResponse({'error': 'Invalid key.'}, status=403)
+    dest = s.BASE_DIR / 'media' / key
+    os.makedirs(dest.parent, exist_ok=True)
+    size = 0
+    with open(dest, 'wb') as f:
+        for chunk in request.stream:
+            size += len(chunk)
+            if size > s.MAX_UPLOAD_BYTES:
+                f.close()
+                try: os.remove(dest)
+                except Exception: pass
+                return JsonResponse({'error': f'File is too large. Limit is {s.MAX_UPLOAD_BYTES} bytes.', 'limit_bytes': s.MAX_UPLOAD_BYTES}, status=400)
+            f.write(chunk)
+    return JsonResponse({'ok': True, 'storage_key': key, 'size_bytes': size})
+
+
+@login_required
+@require_GET
+def local_media(request, key):
+    """Local-dev fallback media serving (auth-protected)."""
+    from django.conf import settings as s
+    from django.http import FileResponse, Http404
+    import os, mimetypes
+    # Only allow serving user's own uploads/renders or public assets
+    allowed = key.startswith(f"uploads/{request.user.id}/") or key.startswith(f"renders/{request.user.id}/")
+    # also allow reading own assets by storage key lookup
+    if not allowed:
+        allowed = Asset.objects.filter(owner=request.user, storage_key=key).exists()
+    if not allowed:
+        return JsonResponse({'error': 'Not found.'}, status=404)
+    path = s.BASE_DIR / 'media' / key
+    if not os.path.exists(path):
+        raise Http404('Not found')
+    ct = mimetypes.guess_type(path)[0] or 'application/octet-stream'
+    return FileResponse(open(path, 'rb'), content_type=ct)

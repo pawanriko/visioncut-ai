@@ -1,0 +1,60 @@
+﻿# AI Video Editor
+
+AI-powered video editor web app (v1 = editor only). Upload or import your own YouTube video, auto-cut into short vertical clips (transcription + moment scoring + captions + silence removal + face-tracked 9:16 reframe), then edit on a multi-track timeline and export/publish.
+
+## Stack
+- Frontend: React + TypeScript + Vite (Zustand)
+- Backend: Django + DRF, session auth + CSRF
+- DB: Neon Postgres (`DATABASE_URL`) / sqlite fallback for local dev
+- Queue: Celery + Redis
+- Storage: Cloudflare R2 (S3-compatible, free egress)
+- Rendering: browser WebCodecs + mp4-muxer for shorts (<=2 min), ffmpeg.wasm fallback; native FFmpeg worker for long renders (paid gate)
+
+## Setup
+
+### Backend
+```bash
+cd backend
+python -m venv .venv
+# Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+cp ../.env.example ../.env   # fill infra keys (never commit secrets)
+python manage.py migrate
+python manage.py runserver
+```
+
+### Frontend
+```bash
+cd frontend
+npm install
+npm run dev
+```
+Frontend dev server proxies `/api` to `http://localhost:8000`.
+
+### Worker (for Auto Cut / server renders)
+```bash
+cd backend
+celery -A config worker -l info --concurrency=1
+```
+
+## Environment variables
+See `.env.example`. Infrastructure keys are env-only. End-user AI keys are entered in Settings -> AI Keys and stored encrypted in DB (never env vars).
+
+## Tests
+```bash
+cd backend
+python manage.py test
+```
+
+Frontend:
+```bash
+cd frontend
+npm run build
+```
+
+## Notes / safety
+- YouTube "import by link" is allowed only for the user's own video: YouTube OAuth must be connected and the video must be verified as belonging to that connected channel.
+- AI-edited YouTube uploads set `containsSyntheticMedia`.
+- No mass publishing of near-identical template videos.
+- Long server renders are paid-gated (entitlement/credits). No payment gateway in v1.
+- No watermark on exports.

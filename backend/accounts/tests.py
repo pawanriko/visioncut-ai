@@ -1,0 +1,53 @@
+﻿from django.test import TestCase, Client
+from django.contrib.auth.models import User
+from accounts.models import AIProviderKey, UserProfile
+from accounts.crypto import encrypt_text, decrypt_text
+
+
+class BYOKTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username='u1', password='pass12345')
+        self.client = Client()
+        self.client.login(username='u1', password='pass12345')
+
+    def test_encrypt_decrypt_roundtrip(self):
+        secret = 'sk-test-1234567890'
+        token = encrypt_text(secret)
+        self.assertNotEqual(token, secret)
+        self.assertEqual(decrypt_text(token), secret)
+
+    def test_key_stored_encrypted_and_masked(self):
+        res = self.client.post('/api/accounts/keys/', data={
+            'provider': 'openai', 'api_key': 'sk-abcdef1234', 'model_name': 'gpt-4o-mini-transcribe'
+        }, content_type='application/json')
+        self.assertEqual(res.status_code, 201)
+        data = res.json()['key']
+        self.assertTrue(data['has_key'])
+        self.assertEqual(data['masked_key'], '••••••••1234')
+        self.assertNotIn('api_key', data)
+        self.assertNotIn('encrypted_key', data)
+        obj = AIProviderKey.objects.get(id=data['id'])
+        self.assertNotEqual(obj.encrypted_key, 'sk-abcdef1234')
+        self.assertEqual(obj.get_key(), 'sk-abcdef1234')
+        # list endpoint also masked
+        res2 = self.client.get('/api/accounts/keys/')
+        k = res2.json()['keys'][0]
+        self.assertEqual(k['masked_key'], '••••••••1234')
+        self.assertNotIn('sk-abcdef1234', str(res2.content))
+
+    def test_key_delete(self):
+        k = AIProviderKey.objects.create(user=self.user, provider='gemini')
+        k.set_key('gem-key-9999')
+        k.save()
+        res = self.client.delete(f'/api/accounts/keys/{k.id}/')
+        self.assertEqual(res.status_code, 200)
+        self.assertFalse(AIProviderKey.objects.filter(id=k.id).exists())
+
+    def test_profile_defaults(self):
+        res = self.client.post('/api/accounts/profile/', data={
+            'defaults': {'transcription_provider': 'openai', 'scoring_provider': 'gemini'}
+        }, content_type='application/json')
+        self.assertEqual(res.status_code, 200)
+        p = UserProfile.objects.get(user=self.user)
+        self.assertEqual(p.default_transcription_provider, 'openai')
+        self.assertEqual(p.default_scoring_provider, 'gemini')

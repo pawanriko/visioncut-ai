@@ -1,0 +1,616 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import { useEditorStore } from '../editor/store'
+import { formatTimecode } from '../lib/time'
+import type { Clip } from '../editor/types'
+import { uid, normalizeClip } from '../editor/utils'
+import { api } from '../api/client'
+import { TEMPLATES } from '../assets/templates'
+import { drawClipToCanvas } from '../editor/render'
+
+const SIDEBAR = [
+  { id:'media', label:'Media', icon:'▦' },
+  { id:'text', label:'Text', icon:'T' },
+  { id:'captions', label:'Captions', icon:'CC' },
+  { id:'stickers', label:'Stickers', icon:'◔' },
+  { id:'transitions', label:'Transitions', icon:'◫' },
+  { id:'filters', label:'Filters', icon:'◑' },
+  { id:'effects', label:'Effects', icon:'✦' },
+  { id:'audio', label:'Audio', icon:'♫' },
+  { id:'templates', label:'Templates', icon:'▣' },
+  { id:'aiTools', label:'AI Tools', icon:'⚡' },
+  { id:'settings', label:'Settings', icon:'⚙' },
+]
+
+export default function EditorPage() {
+  const { projectId } = useParams()
+  const nav = useNavigate()
+  const {
+    edl, loadProject, panel, setPanel, playhead, setPlayhead, playing, setPlaying,
+    zoom, setZoom, selectedClipId, selectClip, saveStatus, renameProject,
+    updateClip, addAsset, addClip, deleteSelected, splitAtPlayhead, duplicateSelected,
+    addTextClip, undo, redo, applyEdl
+  } = useEditorStore()
+  const [err, setErr] = useState('')
+  const [loading, setLoading] = useState(true)
+  const [drag, setDrag] = useState<{clipId:string; mode:'move'|'trimStart'|'trimEnd'; startX:number; origStart:number; origEnd:number; origSourceStart:number} | null>(null)
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const mediaCache = useRef<Map<string, HTMLVideoElement | HTMLImageElement>>(new Map())
+  const waveformCache = useRef<Map<string, number[]>>(new Map())
+  const thumbCache = useRef<Map<string, string>>(new Map())
+  const [thumbTick, setThumbTick] = useState(0)
+  const [, setWaveTick] = useState(0)
+
+  useEffect(() => {
+    if (!projectId) return
+    setLoading(true)
+    Promise.all([
+      loadProject(projectId),
+      api<{assets:any[]}>(`/api/projects/assets/?project_id=${projectId}`).then(r => {
+        const st = useEditorStore.getState()
+        const assets = r.assets.map((a:any)=>({id:a.id,type:a.type,name:a.name,url:a.url,storage_key:a.storage_key,duration_seconds:a.duration_seconds,width:a.width,height:a.height}))
+        const edl2 = { ...st.edl, assets }
+        const byId = new Map(assets.map((a:any)=>[a.id,a]))
+        const byKey = new Map(assets.map((a:any)=>[a.storage_key,a]))
+        for (const t of edl2.tracks) for (const c of t.clips) { const a:any = (c.assetId && byId.get(c.assetId)) || (c.storageKey && byKey.get(c.storageKey)); if (a) c.src = a.url }
+        useEditorStore.setState({ edl: edl2 })
+      }).catch(()=>{})
+    ]).catch((e:any)=>setErr(e.message)).finally(()=>setLoading(false))
+  }, [projectId, loadProject])
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      const tag = (e.target as HTMLElement)?.tagName?.toLowerCase()
+      if (tag === 'input' || tag === 'textarea' || (e.target as HTMLElement)?.isContentEditable) return
+      if (e.code === 'Space') { e.preventDefault(); setPlaying(!useEditorStore.getState().playing) }
+      if (e.key.toLowerCase() === 's' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); splitAtPlayhead() }
+      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelected() }
+      if (e.key.toLowerCase() === 'z' && (e.ctrlKey || e.metaKey) && !e.shiftKey) { e.preventDefault(); undo() }
+      if (e.key.toLowerCase() === 'z' && (e.ctrlKey || e.metaKey) && e.shiftKey) { e.preventDefault(); redo() }
+      if (e.key.toLowerCase() === 'd' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); duplicateSelected() }
+      if (e.key === 'ArrowLeft') { e.preventDefault(); setPlayhead(useEditorStore.getState().playhead - 1/30) }
+      if (e.key === 'ArrowRight') { e.preventDefault(); setPlayhead(useEditorStore.getState().playhead + 1/30) }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [setPlaying, splitAtPlayhead, deleteSelected, undo, redo, duplicateSelected, setPlayhead])
+
+  useEffect(() => {
+    if (!playing) return
+    let raf = 0
+    let last = performance.now()
+    const tick = (now: number) => {
+      const dt = (now - last) / 1000
+      last = now
+      const next = useEditorStore.getState().playhead + dt
+      const dur = useEditorStore.getState().edl.duration_seconds || 0
+      if (dur > 0 && next >= dur) { setPlayhead(dur); setPlaying(false); return }
+      setPlayhead(next)
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [playing, setPlayhead, setPlaying])
+
+  useEffect(() => {
+    const clips = edl.tracks.flatMap(t => t.clips)
+    for (const c of clips) {
+      if (!c.src) continue
+      if (mediaCache.current.has(c.id)) continue
+      if (c.type === 'video' || c.type === 'audio') {
+        const v = document.createElement('video')
+        v.src = c.src
+        v.preload = 'auto'
+        v.crossOrigin = 'anonymous'
+        v.muted = c.type === 'video' ? true : false
+        mediaCache.current.set(c.id, v)
+        if (c.type === 'video' && !thumbCache.current.has(c.assetId || c.id)) {
+          captureThumb(c.src).then(url => { if(url){ thumbCache.current.set(c.assetId || c.id, url); setThumbTick(x=>x+1) } }).catch(()=>{})
+        }
+        if ((c.type === 'audio') && !waveformCache.current.has(c.assetId || c.id)) {
+          buildWaveform(c.src).then(w => { if(w.length){ waveformCache.current.set(c.assetId || c.id, w); setWaveTick(x=>x+1) } }).catch(()=>{})
+        }
+      } else if (c.type === 'image') {
+        const img = new Image(); img.crossOrigin='anonymous'; img.src = c.src
+        mediaCache.current.set(c.id, img)
+      }
+    }
+  }, [edl])
+
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const w = edl.width || 1920
+    const h = edl.height || 1080
+    if (canvas.width !== w) canvas.width = w
+    if (canvas.height !== h) canvas.height = h
+    const ctx = canvas.getContext('2d')!
+    ctx.fillStyle = '#000'
+    ctx.fillRect(0,0,w,h)
+    const t = playhead
+    const clips = edl.tracks.flatMap(tr => tr.clips.map(c => ({...c, trackKind: tr.kind} as any)))
+    const ordered = clips.filter(c => t >= c.start && t < c.end).sort((a:any,b:any)=> (a.track==='V2'?2:1)-(b.track==='V2'?2:1))
+    for (const c of ordered) {
+      const local = t - c.start
+      if (c.type === 'video') {
+        const el = mediaCache.current.get(c.id) as HTMLVideoElement | undefined
+        if (el) {
+          const speed = c.speed && c.speed > 0 ? c.speed : 1
+          const srcTime = (c.sourceStart || 0) + local * speed
+          if (Math.abs(el.currentTime - srcTime) > 0.25) { try { el.currentTime = Math.max(0, srcTime) } catch {} }
+          if (playing) { el.play().catch(()=>{}) } else { el.pause() }
+          drawClipToCanvas(ctx, c, el, w, h, local)
+        }
+      } else if (c.type === 'image') {
+        const el = mediaCache.current.get(c.id) as HTMLImageElement | undefined
+        drawClipToCanvas(ctx, c, el || null, w, h, local)
+      } else if (c.type === 'text' || c.type === 'caption' || c.type === 'sticker') {
+        const scaled = { ...c, fontSize: (c.fontSize || 48) }
+        drawClipToCanvas(ctx, scaled, null, w, h, local)
+      }
+    }
+    for (const c of edl.tracks.flatMap(tr=>tr.clips)) {
+      if (c.type === 'video') {
+        const el = mediaCache.current.get(c.id) as HTMLVideoElement | undefined
+        if (el && !(t >= c.start && t < c.end)) { try { el.pause() } catch {} }
+      }
+    }
+  }, [edl, playhead, playing, thumbTick])
+
+  useEffect(() => {
+    for (const c of edl.tracks.flatMap(tr=>tr.clips)) {
+      if (c.type !== 'audio') continue
+      const el = mediaCache.current.get(c.id) as HTMLVideoElement | undefined
+      if (!el) continue
+      const t = playhead
+      if (t >= c.start && t < c.end) {
+        const speed = c.speed && c.speed > 0 ? c.speed : 1
+        const srcTime = (c.sourceStart || 0) + (t - c.start) * speed
+        if (Math.abs(el.currentTime - srcTime) > 0.25) { try { el.currentTime = Math.max(0, srcTime) } catch {} }
+        el.volume = Math.max(0, Math.min(1, c.volume ?? 1))
+        el.playbackRate = speed
+        if (playing) el.play().catch(()=>{}); else el.pause()
+      } else { try { el.pause() } catch {} }
+    }
+  }, [edl, playhead, playing])
+
+  const selectedClip = useMemo(() => {
+    for (const t of edl.tracks) for (const c of t.clips) if (c.id === selectedClipId) return c
+    return null
+  }, [edl, selectedClipId])
+
+  function onTimelineClick(e: React.MouseEvent<HTMLDivElement>) {
+    const rect = (e.currentTarget as HTMLDivElement).getBoundingClientRect()
+    const x = e.clientX - rect.left - 140
+    const t = Math.max(0, x / zoom)
+    setPlayhead(t)
+  }
+
+  function startDragClip(e: React.MouseEvent, clip: Clip, mode:'move'|'trimStart'|'trimEnd') {
+    e.stopPropagation()
+    selectClip(clip.id)
+    setDrag({ clipId: clip.id, mode, startX: e.clientX, origStart: clip.start, origEnd: clip.end, origSourceStart: clip.sourceStart || 0 })
+  }
+  useEffect(() => {
+    function move(e: MouseEvent) {
+      if (!drag) return
+      const dx = e.clientX - drag.startX
+      const dt = dx / zoom
+      const edlNow = useEditorStore.getState().edl
+      const clip = edlNow.tracks.flatMap(t=>t.clips).find(c=>c.id===drag.clipId)
+      if (!clip) return
+      if (drag.mode === 'move') {
+        const newStart = Math.max(0, snap(drag.origStart + dt))
+        const dur = drag.origEnd - drag.origStart
+        updateClip(drag.clipId, { start: newStart, end: newStart + dur })
+      } else if (drag.mode === 'trimStart') {
+        const newStart = Math.min(drag.origEnd - 0.2, Math.max(0, snap(drag.origStart + dt)))
+        const delta = newStart - drag.origStart
+        const speed = clip.speed || 1
+        updateClip(drag.clipId, { start: newStart, sourceStart: Math.max(0, drag.origSourceStart + delta * speed) })
+      } else if (drag.mode === 'trimEnd') {
+        const newEnd = Math.max(drag.origStart + 0.2, snap(drag.origEnd + dt))
+        updateClip(drag.clipId, { end: newEnd })
+      }
+    }
+    function up() { setDrag(null) }
+    if (drag) { window.addEventListener('mousemove', move); window.addEventListener('mouseup', up) }
+    return () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up) }
+  }, [drag, zoom, updateClip])
+
+  function snap(t:number) { return Math.round(t*10)/10 }
+
+  async function handleUpload(file: File, kind: 'video'|'image'|'audio') {
+    try {
+      setErr('')
+      const up = await api<any>('/api/projects/upload-url/', { method:'POST', body: JSON.stringify({ filename: file.name, content_type: file.type || 'application/octet-stream', size_bytes: file.size, kind }) })
+      if (up.upload_url.startsWith('/api/projects/local-upload/')) {
+        const csrf = await (await fetch('/api/accounts/csrf/',{credentials:'include'})).json()
+        const res = await fetch(up.upload_url, { method:'PUT', headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-CSRFToken': csrf.csrfToken }, credentials:'include', body: file })
+        if (!res.ok) throw new Error('Upload failed')
+      } else {
+        const res = await fetch(up.upload_url, { method:'PUT', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file })
+        if (!res.ok) throw new Error('Upload failed')
+      }
+      const meta = await probeMedia(file, kind)
+      const assetRes = await api<{asset:any}>('/api/projects/assets/', { method:'POST', body: JSON.stringify({
+        project_id: projectId, type: kind, name: file.name, storage_key: up.storage_key, content_type: file.type, size_bytes: file.size,
+        duration_seconds: meta.duration || 0, width: meta.width || 0, height: meta.height || 0, source: 'upload'
+      }) })
+      const a = assetRes.asset
+      addAsset({ id:a.id, type:a.type, name:a.name, url:a.url, storage_key:a.storage_key, duration_seconds:a.duration_seconds, width:a.width, height:a.height })
+      const trackId = kind === 'audio' ? 'A1' : 'V1'
+      const start = useEditorStore.getState().edl.duration_seconds || 0
+      const dur = kind === 'image' ? 5 : Math.max(1, meta.duration || 5)
+      addClip(trackId, normalizeClip({ id: uid('clip'), type: kind, track: trackId, name: file.name, start, end: start + dur, sourceStart: 0, sourceEnd: dur, assetId: a.id, storageKey: a.storage_key, src: a.url, x:0,y:0,scale:1,opacity:1,rotation:0,speed:1,volume:1 }, trackId))
+    } catch (e:any) { setErr(e.message || 'Upload failed') }
+  }
+
+  function addAssetToTimeline(asset: any, trackId?: string) {
+    const kind = asset.type
+    const tId = trackId || (kind === 'audio' ? 'A1' : 'V1')
+    const start = edl.duration_seconds || 0
+    const dur = kind === 'image' ? 5 : Math.max(1, asset.duration_seconds || 5)
+    addClip(tId, normalizeClip({ id: uid('clip'), type: kind, track: tId, name: asset.name, start, end: start + dur, sourceStart: 0, sourceEnd: dur, assetId: asset.id, storageKey: asset.storage_key, src: asset.url, x:0,y:0,scale:1,opacity:1,rotation:0,speed:1,volume:1 }, tId))
+  }
+
+  function addKeyframe() {
+    if (!selectedClip) return
+    const local = Math.max(0, playhead - selectedClip.start)
+    const kfs = (selectedClip.keyframes || []).filter(k => Math.abs(k.t - local) > 0.05)
+    kfs.push({ t: local, x: selectedClip.x, y: selectedClip.y, scale: selectedClip.scale, opacity: selectedClip.opacity, rotation: selectedClip.rotation })
+    kfs.sort((a,b)=>a.t-b.t)
+    updateClip(selectedClip.id, { keyframes: kfs })
+  }
+  function clearKeyframes() { if (selectedClip) updateClip(selectedClip.id, { keyframes: [] }) }
+
+  if (loading) return <div className="auth-page"><div className="muted">Loading editor…</div></div>
+
+  return (
+    <div className="app">
+      <div className="topbar">
+        <div className="topbar-left">
+          <button className="btn btn-ghost" onClick={()=>nav('/')}>←</button>
+          <input className="project-name" value={edl.name} onChange={e=>renameProject(e.target.value)} />
+          <button className="btn btn-ghost" title="Undo (Ctrl+Z)" onClick={undo}>Undo</button>
+          <button className="btn btn-ghost" title="Redo (Ctrl+Shift+Z)" onClick={redo}>Redo</button>
+          <span className="save-status">{saveStatus === 'saving' ? 'Saving…' : saveStatus === 'error' ? 'Save failed' : 'Saved'}</span>
+        </div>
+        <div className="topbar-right">
+          <button className="btn btn-primary" onClick={()=>nav(`/autocut?projectId=${projectId}`)}>AI Auto Cut</button>
+          <button className="btn btn-primary" onClick={()=>nav(`/export/${projectId}`)}>Export</button>
+          <button className="btn btn-primary" onClick={()=>nav(`/publish/${projectId}`)}>Publish</button>
+          <button className="btn btn-ghost" onClick={()=>nav('/settings')} title="Settings">⚙</button>
+        </div>
+      </div>
+      {err && <div className="notice error" style={{margin:8}}>{err}</div>}
+      <div className="main">
+        <div className="workspace">
+          <div className="sidebar">
+            {SIDEBAR.map(item => (
+              <button key={item.id} className={`sidebar-item ${panel===item.id?'active':''}`} onClick={()=>setPanel(item.id)}>
+                <span className="sidebar-icon">{item.icon}</span>
+                <span className="sidebar-label">{item.label}</span>
+              </button>
+            ))}
+          </div>
+
+          {panel && (
+            <div className="panel-drawer">
+              <div className="panel-header"><span>{SIDEBAR.find(s=>s.id===panel)?.label}</span><button className="btn btn-ghost" onClick={()=>setPanel('')}>×</button></div>
+              <div className="panel-body">
+                {panel === 'media' && <MediaPanel onUpload={handleUpload} assets={edl.assets} onAdd={addAssetToTimeline} />}
+                {panel === 'text' && <TextPanel onAdd={addTextClip} selected={selectedClip} onChange={updateClip} />}
+                {panel === 'captions' && <CaptionsPanel edl={edl} onAddCaption={(t: string,s: number,e: number)=>{ addClip('V2', normalizeClip({id:uid('cap'),type:'caption',track:'V2',name:'Caption',start:s,end:e,text:t,fontFamily:'Inter',fontSize:42,color:'#f5f5f5',background:'rgba(0,0,0,0.65)',x:0,y:300,scale:1,opacity:1,rotation:0,speed:1,volume:1},'V2')) }} />}
+                {panel === 'stickers' && <StickersPanel onAdd={(label)=>addClip('V2', normalizeClip({id:uid('stk'),type:'sticker',track:'V2',name:label,start:playhead,end:playhead+3,text:label,fontSize:72,x:0,y:0,scale:1,opacity:1,rotation:0,speed:1,volume:1,color:'#f5f5f5'},'V2'))} />}
+                {panel === 'transitions' && <TransitionsPanel selected={selectedClip} onChange={updateClip} />}
+                {panel === 'filters' && <FiltersPanel selected={selectedClip} onChange={updateClip} />}
+                {panel === 'effects' && <EffectsPanel selected={selectedClip} onChange={updateClip} onAddKeyframe={addKeyframe} onClearKeyframes={clearKeyframes} />}
+                {panel === 'audio' && <AudioPanel onUpload={(f: File)=>handleUpload(f,'audio')} assets={edl.assets.filter(a=>a.type==='audio')} onAdd={addAssetToTimeline} />}
+                {panel === 'templates' && <TemplatesPanelInline onApply={(tpl)=>{ useEditorStore.getState().applyTemplate(tpl) }} />}
+                {panel === 'aiTools' && <AIToolsPanel projectId={projectId!} />}
+                {panel === 'settings' && <div className="stack"><div className="muted">Project settings</div><div className="field"><label>Aspect ratio</label><div className="muted">{edl.aspect_ratio}</div></div><div className="field"><label>Resolution</label><div className="muted">{edl.width}×{edl.height}</div></div><a className="btn btn-secondary" href="/settings">Open AI Keys & account settings</a></div>}
+              </div>
+            </div>
+          )}
+
+          <div className="center">
+            <div className="preview-area">
+              <div className="preview-wrap">
+                <div style={{aspectRatio: edl.aspect_ratio === '9:16' ? '9/16' : edl.aspect_ratio === '1:1' ? '1/1' : '16/9', height: '100%', maxHeight:'100%', maxWidth:'100%', position:'relative', background:'#000'}}>
+                  <canvas ref={canvasRef} style={{width:'100%',height:'100%',objectFit:'contain', background:'#000', display:'block'}} />
+                </div>
+              </div>
+              <div className="preview-controls">
+                <button className="btn btn-ghost" onClick={()=>setPlaying(!playing)}>{playing?'Pause':'Play'}</button>
+                <input className="seek" type="range" min={0} max={Math.max(edl.duration_seconds, 1)} step={0.01} value={playhead} onChange={e=>setPlayhead(Number(e.target.value))} />
+                <span className="timecode">{formatTimecode(playhead)} / {formatTimecode(edl.duration_seconds || 0)}</span>
+                <select value={edl.aspect_ratio} onChange={e=>{
+                  const r = e.target.value as any
+                  const dims = r==='9:16'?{w:1080,h:1920}:r==='1:1'?{w:1080,h:1080}:{w:1920,h:1080}
+                  applyEdl({...edl, aspect_ratio:r, width:dims.w, height:dims.h})
+                }} style={{width:90}}>
+                  <option value="16:9">16:9</option>
+                  <option value="9:16">9:16</option>
+                  <option value="1:1">1:1</option>
+                </select>
+              </div>
+            </div>
+            <div className="properties-bar">
+              <span style={{color:'#a3a3a3'}}>Clip properties</span>
+              {selectedClip ? (<>
+                <div className="prop"><label>X</label><input type="number" value={Math.round(selectedClip.x)} onChange={e=>updateClip(selectedClip.id,{x:Number(e.target.value)})} /></div>
+                <div className="prop"><label>Y</label><input type="number" value={Math.round(selectedClip.y)} onChange={e=>updateClip(selectedClip.id,{y:Number(e.target.value)})} /></div>
+                <div className="prop"><label>Scale</label><input type="number" step="0.1" value={selectedClip.scale} onChange={e=>updateClip(selectedClip.id,{scale:Number(e.target.value)})} /></div>
+                <div className="prop"><label>Opacity</label><input type="number" step="0.1" min="0" max="1" value={selectedClip.opacity} onChange={e=>updateClip(selectedClip.id,{opacity:Number(e.target.value)})} /></div>
+                <div className="prop"><label>Speed</label><input type="number" step="0.1" min="0.1" max="4" value={selectedClip.speed} onChange={e=>updateClip(selectedClip.id,{speed:Number(e.target.value)})} /></div>
+                <div className="prop"><label>Vol</label><input type="number" step="0.1" min="0" max="2" value={selectedClip.volume} onChange={e=>updateClip(selectedClip.id,{volume:Number(e.target.value)})} /></div>
+                <button className="btn btn-ghost" onClick={splitAtPlayhead}>Split (S)</button>
+                <button className="btn btn-ghost" onClick={deleteSelected}>Delete</button>
+              </>) : <span className="muted">Select a clip on the timeline</span>}
+            </div>
+          </div>
+        </div>
+
+        <div className="timeline">
+          <div className="timeline-toolbar">
+            <span className="muted">Timeline</span>
+            <div style={{flex:1}} />
+            <button className="btn btn-ghost" onClick={()=>setZoom(zoom-10)}>-</button>
+            <span className="muted" style={{fontSize:12}}>{zoom}px/s</span>
+            <button className="btn btn-ghost" onClick={()=>setZoom(zoom+10)}>+</button>
+            <button className="btn btn-ghost" onClick={splitAtPlayhead}>Split</button>
+            <button className="btn btn-ghost" onClick={duplicateSelected}>Duplicate</button>
+            <button className="btn btn-ghost" onClick={deleteSelected}>Delete</button>
+          </div>
+          <div className="timeline-body" onClick={onTimelineClick}>
+            <div className="playhead-line" style={{left: 140 + playhead * zoom}} />
+            <div className="ruler" style={{width: Math.max(800, (edl.duration_seconds+30)*zoom)}}>
+              {Array.from({length: Math.ceil((edl.duration_seconds+30)/5)+1}, (_,i)=>i*5).map(sec => (
+                <div key={sec} style={{position:'absolute',left:sec*zoom,top:0,bottom:0,borderLeft:'1px solid #2a2a2a',paddingLeft:4,fontSize:10,color:'#6b6b6b'}}>{sec}s</div>
+              ))}
+            </div>
+            {edl.tracks.map(track => (
+              <div key={track.id} className={`track-row ${track.kind==='audio'?'audio':''}`}>
+                <div className="track-label">{track.label}</div>
+                <div className="track-lane" style={{width: Math.max(800, (edl.duration_seconds+30)*zoom)}}>
+                  {track.clips.map(clip => {
+                    const thumb = thumbCache.current.get(clip.assetId || clip.id)
+                    const wave = waveformCache.current.get(clip.assetId || clip.id)
+                    const w = Math.max(20, (clip.end-clip.start)*zoom)
+                    return (
+                      <div key={clip.id}
+                        className={`clip ${track.kind} ${selectedClipId===clip.id?'selected':''}`}
+                        style={{left: clip.start*zoom, width: w, backgroundImage: clip.type==='video' && thumb ? `linear-gradient(rgba(0,0,0,0.35),rgba(0,0,0,0.35)), url(${thumb})` : undefined, backgroundSize:'cover', backgroundPosition:'center'}}
+                        onMouseDown={(e)=>startDragClip(e, clip, 'move')}
+                        onClick={(e)=>{e.stopPropagation(); selectClip(clip.id)}}
+                        title={clip.name}
+                      >
+                        <div className="clip-handle left" onMouseDown={(e)=>startDragClip(e, clip, 'trimStart')} />
+                        <div style={{position:'relative', zIndex:2, pointerEvents:'none', display:'flex', alignItems:'center', gap:6}}>
+                          {clip.type==='audio' && wave && <WaveMini samples={wave} width={Math.max(20,w-16)} height={24} />}
+                          <span style={{whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis'}}>{clip.name}</span>
+                        </div>
+                        <div className="clip-handle right" onMouseDown={(e)=>startDragClip(e, clip, 'trimEnd')} />
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className="desktop-only-notice"><div className="card" style={{padding:24, maxWidth:420}}><div className="section-title">Desktop recommended</div><div className="muted">The editor is built for desktop (mouse + keyboard). For full editing, open this on a desktop browser.</div></div></div>
+    </div>
+  )
+}
+
+function WaveMini({samples, width, height}:{samples:number[]; width:number; height:number}) {
+  const bars = Math.max(10, Math.floor(width/3))
+  const step = samples.length / bars
+  return <svg width={width} height={height} style={{position:'absolute',left:8,right:8,top:'50%',transform:'translateY(-50%)',opacity:0.7}}>
+    {Array.from({length:bars},(_,i)=>{
+      const idx = Math.floor(i*step)
+      const v = Math.max(0.05, samples[idx] || 0.05)
+      const h2 = v*height
+      return <rect key={i} x={i*3} y={(height-h2)/2} width={2} height={h2} fill="#a3a3a3" />
+    })}
+  </svg>
+}
+
+function MediaPanel({ onUpload, assets, onAdd }: { onUpload: (f:File, kind:'video'|'image'|'audio')=>void; assets:any[]; onAdd:(a:any)=>void }) {
+  return (
+    <div className="stack">
+      <label className="btn btn-secondary" style={{cursor:'pointer'}}>Upload video<input type="file" accept="video/mp4,video/webm,video/quicktime" style={{display:'none'}} onChange={e=>{const f=e.target.files?.[0]; if(f) onUpload(f,'video'); e.currentTarget.value=''}} /></label>
+      <label className="btn btn-secondary" style={{cursor:'pointer'}}>Upload image (JPG/PNG/WebP)<input type="file" accept="image/jpeg,image/png,image/webp" style={{display:'none'}} onChange={e=>{const f=e.target.files?.[0]; if(f) onUpload(f,'image'); e.currentTarget.value=''}} /></label>
+      <label className="btn btn-secondary" style={{cursor:'pointer'}}>Upload audio<input type="file" accept="audio/*" style={{display:'none'}} onChange={e=>{const f=e.target.files?.[0]; if(f) onUpload(f,'audio'); e.currentTarget.value=''}} /></label>
+      <div className="divider" />
+      <div className="muted" style={{fontSize:12}}>Media</div>
+      {assets.map(a => (
+        <div key={a.id} className="list-row" style={{padding:10}}>
+          <div style={{minWidth:0}}>
+            <div style={{fontSize:12, fontWeight:500, overflow:'hidden', textOverflow:'ellipsis', whiteSpace:'nowrap'}}>{a.name}</div>
+            <div className="muted" style={{fontSize:11}}>{a.type} {a.duration_seconds?` ${Math.round(a.duration_seconds)}s`:''}</div>
+          </div>
+          <button className="btn btn-ghost" onClick={()=>onAdd(a)}>Add</button>
+        </div>
+      ))}
+      {assets.length===0 && <div className="muted" style={{fontSize:12}}>No media yet.</div>}
+    </div>
+  )
+}
+
+function TextPanel({ onAdd, selected, onChange }: any) {
+  return (
+    <div className="stack">
+      <button className="btn btn-primary" onClick={onAdd}>Add text</button>
+      {selected && (selected.type==='text' || selected.type==='caption') && (
+        <>
+          <div className="field"><label>Text</label><textarea value={selected.text||''} onChange={e=>onChange(selected.id,{text:e.target.value})} /></div>
+          <div className="field"><label>Font size</label><input type="number" value={selected.fontSize||48} onChange={e=>onChange(selected.id,{fontSize:Number(e.target.value)})} /></div>
+          <div className="field"><label>Color</label><input value={selected.color||'#f5f5f5'} onChange={e=>onChange(selected.id,{color:e.target.value})} /></div>
+          <div className="field"><label>Font family</label><select value={selected.fontFamily||'Inter'} onChange={e=>onChange(selected.id,{fontFamily:e.target.value})}>{['Inter','Roboto','Poppins','Montserrat','Oswald','Playfair Display','Source Sans 3','Bebas Neue','Lora','JetBrains Mono','Caveat','DM Serif Display'].map(f=><option key={f} value={f}>{f}</option>)}</select></div>
+        </>
+      )}
+      <div className="muted" style={{fontSize:12}}>Tip: add text, then select it on the timeline to edit.</div>
+    </div>
+  )
+}
+
+function CaptionsPanel({ edl, onAddCaption }: any) {
+  const [text, setText] = useState('Your caption here')
+  return (
+    <div className="stack">
+      <div className="field"><label>Caption text</label><textarea value={text} onChange={e=>setText(e.target.value)} /></div>
+      <button className="btn btn-secondary" onClick={()=>onAddCaption(text, 0, Math.min(4, edl.duration_seconds||4))}>Add caption at start</button>
+      <div className="notice" style={{fontSize:12}}>Auto-captions are generated in AI Auto Cut and can be edited here after.</div>
+    </div>
+  )
+}
+
+function StickersPanel({ onAdd }: { onAdd:(label:string)=>void }) {
+  const stickers = ['★','🔥','✅','❤️','😂','→','NEW','SALE','HOT','TIP','100%','💡','!','?','🎯','⚡']
+  return (
+    <div className="stack">
+      <div style={{display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:8}}>
+        {stickers.map(s => <button key={s} className="btn btn-secondary" onClick={()=>onAdd(s)} style={{height:48,fontSize:18}}>{s}</button>)}
+      </div>
+      <div className="muted" style={{fontSize:12}}>Click a sticker to add it to the timeline. You can also upload images from Media.</div>
+    </div>
+  )
+}
+
+function TransitionsPanel({ selected, onChange }: any) {
+  const opts = ['cut','fade','dissolve','wipe','slide','zoom']
+  return (
+    <div className="stack">
+      <div className="muted" style={{fontSize:12}}>Select a clip and set its transition (fade applied at clip edges in export/preview).</div>
+      <div className="field"><label>Transition</label><select value={selected?.transition || 'cut'} onChange={e=>selected && onChange(selected.id,{transition:e.target.value})} disabled={!selected}>{opts.map(o=><option key={o} value={o}>{o}</option>)}</select></div>
+      <div className="field"><label>Duration (s)</label><input type="number" step="0.1" min="0" max="2" value={selected?.transitionDuration ?? 0.5} onChange={e=>selected && onChange(selected.id,{transitionDuration:Number(e.target.value)})} disabled={!selected} /></div>
+    </div>
+  )
+}
+
+function FiltersPanel({ selected, onChange }: any) {
+  const filters = ['none','cinematic','warm','cool','vintage','black & white','vivid','contrast']
+  return (
+    <div className="stack">
+      <div className="field"><label>Filter</label><select value={selected?.filter || 'none'} onChange={e=>selected && onChange(selected.id,{filter:e.target.value})} disabled={!selected}>{filters.map(f=><option key={f} value={f}>{f}</option>)}</select></div>
+      <div className="field"><label>Intensity (0–100)</label><input type="range" min={0} max={100} value={selected?.filterIntensity ?? 100} onChange={e=>selected && onChange(selected.id,{filterIntensity:Number(e.target.value)})} disabled={!selected} /></div>
+    </div>
+  )
+}
+
+function EffectsPanel({ selected, onChange, onAddKeyframe, onClearKeyframes }: any) {
+  return (
+    <div className="stack">
+      <div className="muted" style={{fontSize:12}}>Effects (MVP): opacity/scale/rotation/speed in properties. Keyframes supported (position/scale/opacity/rotation).</div>
+      <div className="field"><label>Opacity</label><input type="range" min={0} max={1} step={0.05} value={selected?.opacity ?? 1} onChange={e=>selected && onChange(selected.id,{opacity:Number(e.target.value)})} disabled={!selected} /></div>
+      <div className="field"><label>Scale</label><input type="number" step={0.1} value={selected?.scale ?? 1} onChange={e=>selected && onChange(selected.id,{scale:Number(e.target.value)})} disabled={!selected} /></div>
+      <div className="field"><label>Rotation (deg)</label><input type="number" step={1} value={selected?.rotation ?? 0} onChange={e=>selected && onChange(selected.id,{rotation:Number(e.target.value)})} disabled={!selected} /></div>
+      <div className="divider" />
+      <div className="muted" style={{fontSize:12}}>Keyframes: move playhead, set transform, then add keyframe.</div>
+      <div className="row"><button className="btn btn-secondary" onClick={onAddKeyframe} disabled={!selected}>Add keyframe</button><button className="btn btn-ghost" onClick={onClearKeyframes} disabled={!selected}>Clear</button></div>
+      {selected?.keyframes?.length ? <div className="muted" style={{fontSize:12}}>{selected.keyframes.length} keyframe(s)</div> : <div className="muted" style={{fontSize:12}}>No keyframes.</div>}
+    </div>
+  )
+}
+
+function AudioPanel({ onUpload, assets, onAdd }: any) {
+  return (
+    <div className="stack">
+      <label className="btn btn-secondary" style={{cursor:'pointer'}}>Upload audio<input type="file" accept="audio/*" style={{display:'none'}} onChange={e=>{const f=e.target.files?.[0]; if(f) onUpload(f); e.currentTarget.value=''}} /></label>
+      <div className="muted" style={{fontSize:12}}>Background music can be added from your uploads. Pixabay Music API integration is wired in backend services (add key via env/config for production use).</div>
+      {assets.map((a:any)=> (<div key={a.id} className="list-row" style={{padding:10}}><div style={{fontSize:12}}>{a.name}</div><button className="btn btn-ghost" onClick={()=>onAdd(a,'A1')}>Add</button></div>))}
+    </div>
+  )
+}
+
+function TemplatesPanelInline({ onApply }: { onApply:(t:any)=>void }) {
+  return (
+    <div className="stack">
+      {TEMPLATES.slice(0,10).map(t => (
+        <div key={t.id} className="card" style={{padding:12}}>
+          <div style={{fontWeight:600, fontSize:13}}>{t.name}</div>
+          <div className="muted" style={{fontSize:12, margin:'4px 0 8px'}}>{t.category} · {t.description}</div>
+          <button className="btn btn-secondary" onClick={()=>onApply(t)}>Apply</button>
+        </div>
+      ))}
+      <a className="btn btn-ghost" href="/templates">Open templates gallery</a>
+    </div>
+  )
+}
+
+function AIToolsPanel({ projectId }: { projectId: string }) {
+  return (
+    <div className="stack">
+      <div className="card" style={{padding:12}}>
+        <div style={{fontWeight:600}}>AI Auto Cut (Shorts machine)</div>
+        <div className="muted" style={{fontSize:12, margin:'6px 0 10px'}}>Import a long video, transcribe, score strongest moments, auto-cut, caption, reframe 9:16.</div>
+        <a className="btn btn-primary" href={`/autocut?projectId=${projectId}`}>Open Auto Cut</a>
+      </div>
+      {['Auto Captions','Silence Removal','Auto Reframe 9:16','B-roll Suggestions','Voiceover'].map(name => (
+        <div key={name} className="list-row" style={{padding:12}}><div><div style={{fontSize:13, fontWeight:500}}>{name}</div><div className="muted" style={{fontSize:11}}>{name==='Voiceover'?'Optional (ElevenLabs/OpenAI TTS) — uses your key.':'Available via Auto Cut pipeline / manual tools.'}</div></div><span className="badge">Ready</span></div>
+      ))}
+      <div className="notice" style={{fontSize:12}}>AI results are a starting point — every cut/caption/effect remains editable on the timeline.</div>
+    </div>
+  )
+}
+
+async function probeMedia(file: File, kind: 'video'|'image'|'audio'): Promise<{duration:number;width:number;height:number}> {
+  const url = URL.createObjectURL(file)
+  try {
+    if (kind === 'image') {
+      const img = await loadImage(url)
+      return { duration: 0, width: img.naturalWidth, height: img.naturalHeight }
+    }
+    const el = document.createElement(kind === 'audio' ? 'audio' : 'video')
+    el.preload = 'metadata'
+    el.src = url
+    await new Promise<void>((resolve, reject) => { el.onloadedmetadata = () => resolve(); el.onerror = () => reject(new Error('Could not read media metadata')) })
+    const duration = Number.isFinite(el.duration) ? el.duration : 0
+    const width = (el as HTMLVideoElement).videoWidth || 0
+    const height = (el as HTMLVideoElement).videoHeight || 0
+    return { duration, width, height }
+  } finally { URL.revokeObjectURL(url) }
+}
+
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => { const img = new Image(); img.onload = () => resolve(img); img.onerror = reject; img.src = src })
+}
+
+async function captureThumb(src: string): Promise<string | null> {
+  try {
+    const v = document.createElement('video')
+    v.src = src; v.crossOrigin='anonymous'; v.preload='auto'; v.muted=true
+    await new Promise<void>((res) => { v.onloadeddata = () => res(); v.onerror = () => res() })
+    try { v.currentTime = Math.min(0.1, (v.duration||1)/3) } catch {}
+    await new Promise(r=>setTimeout(r, 250))
+    const c = document.createElement('canvas'); c.width = 160; c.height = 90
+    const ctx = c.getContext('2d')!
+    ctx.drawImage(v, 0, 0, 160, 90)
+    return c.toDataURL('image/jpeg', 0.6)
+  } catch { return null }
+}
+
+async function buildWaveform(src: string): Promise<number[]> {
+  const AC: any = (window as any).AudioContext || (window as any).webkitAudioContext
+  if (!AC) return []
+  const ctx = new AC()
+  try {
+    const resp = await fetch(src)
+    const arr = await resp.arrayBuffer()
+    const buf = await ctx.decodeAudioData(arr.slice(0))
+    const data = buf.getChannelData(0)
+    const buckets = 120
+    const block = Math.floor(data.length / buckets) || 1
+    const out: number[] = []
+    for (let i=0;i<buckets;i++) {
+      let sum = 0
+      for (let j=0;j<block;j++) { const v = data[i*block+j] || 0; sum += Math.abs(v) }
+      out.push(Math.min(1, (sum/block)*4))
+    }
+    return out
+  } finally { try { ctx.close() } catch {} }
+}

@@ -1,0 +1,15 @@
+﻿from django.urls import path
+from . import views
+
+urlpatterns = [
+    path('', views.projects_list_create, name='projects'),
+    path('upload-url/', views.upload_url, name='upload_url'),
+    path('local-upload/<path:key>', views.local_upload, name='local_upload'),
+    path('local-media/<path:key>', views.local_media, name='local_media'),
+    path('assets/', views.assets_list_create, name='assets'),
+    path('assets/<uuid:asset_id>/', views.asset_detail, name='asset_detail'),
+    path('import/youtube/', views.import_youtube_own, name='import_youtube_own'),
+    path('<uuid:project_id>/', views.project_detail, name='project_detail'),
+    path('<uuid:project_id>/edl/', views.project_edl, name='project_edl'),
+    path('<uuid:project_id>/autosave/', views.project_autosave, name='project_autosave'),
+]

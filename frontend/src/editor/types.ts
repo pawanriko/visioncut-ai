@@ -1,0 +1,62 @@
+export type TrackKind = 'video' | 'audio'
+export type ClipType = 'video' | 'image' | 'audio' | 'text' | 'caption' | 'sticker'
+
+export type Clip = {
+  id: string
+  type: ClipType
+  track: string
+  name: string
+  start: number
+  end: number
+  sourceStart?: number
+  sourceEnd?: number
+  assetId?: string
+  storageKey?: string
+  src?: string
+  // transform
+  x: number
+  y: number
+  scale: number
+  opacity: number
+  rotation: number
+  speed: number
+  volume: number
+  // text/caption
+  text?: string
+  fontFamily?: string
+  fontSize?: number
+  color?: string
+  background?: string
+  // filter/effect
+  filter?: string
+  filterIntensity?: number
+  transition?: string
+  transitionDuration?: number
+  // keyframes (time is seconds relative to clip start)
+  keyframes?: { t: number; x?: number; y?: number; scale?: number; opacity?: number; rotation?: number }[]
+}
+
+export type Track = { id: string; kind: TrackKind; label: string; clips: Clip[] }
+
+export type ProjectAsset = {
+  id: string
+  type: 'video' | 'image' | 'audio'
+  name: string
+  url: string
+  storage_key: string
+  duration_seconds: number
+  width?: number
+  height?: number
+}
+
+export type EditorState = {
+  version: number
+  name: string
+  aspect_ratio: '16:9' | '9:16' | '1:1'
+  width: number
+  height: number
+  fps: number
+  duration_seconds: number
+  tracks: Track[]
+  assets: ProjectAsset[]
+}
