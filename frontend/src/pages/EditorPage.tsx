@@ -47,6 +47,8 @@ export default function EditorPage() {
   const waveformCache = useRef<Map<string, number[]>>(new Map())
   const thumbCache = useRef<Map<string, string>>(new Map())
   const [snapOn, setSnapOn] = useState(true)
+  const [tracking, setTracking] = useState<{ followerId: string; videoClipId: string } | null>(null)
+  const [trackMsg, setTrackMsg] = useState('')
   const [showScopes, setShowScopes] = useState(false)
   const [shuttle, setShuttle] = useState(0)
   const [showShortcuts, setShowShortcuts] = useState(false)
@@ -503,6 +505,116 @@ export default function EditorPage() {
     applyEdl(next)
   }
 
+  function armTracking() {
+    const st = useEditorStore.getState()
+    const follower = st.edl.tracks.flatMap(t => t.clips).find(c => c.id === st.selectedClipId)
+    if (!follower || !['text', 'caption', 'sticker', 'image'].includes(follower.type)) {
+      setTrackMsg('Select a text, caption, sticker or image clip first — it will follow the tracked subject.')
+      return
+    }
+    const video = st.edl.tracks.flatMap(t => t.clips).find(c => c.type === 'video' && st.playhead >= c.start && st.playhead < c.end)
+    if (!video) {
+      setTrackMsg('Move the playhead over a video clip first, then arm tracking.')
+      return
+    }
+    setTracking({ followerId: follower.id, videoClipId: video.id })
+    setTrackMsg('Now click the moving subject in the preview to start tracking.')
+  }
+
+  async function handleTrackClick(e: React.MouseEvent<HTMLDivElement>) {
+    if (!tracking) return
+    const canvas = canvasRef.current
+    if (!canvas) return
+    const rect = canvas.getBoundingClientRect()
+    if (!rect.width || !rect.height) return
+    const cx = ((e.clientX - rect.left) / rect.width) * canvas.width
+    const cy = ((e.clientY - rect.top) / rect.height) * canvas.height
+    const fx = cx - canvas.width / 2
+    const fy = cy - canvas.height / 2
+    const arm = tracking
+    setTracking(null)
+    await runMotionTracking(arm.followerId, arm.videoClipId, fx, fy)
+  }
+
+  async function runMotionTracking(followerId: string, videoClipId: string, fx: number, fy: number) {
+    const st = useEditorStore.getState()
+    const edlNow = st.edl
+    const videoClip = edlNow.tracks.flatMap(t => t.clips).find(c => c.id === videoClipId) as any
+    const follower = edlNow.tracks.flatMap(t => t.clips).find(c => c.id === followerId) as any
+    const el = mediaCache.current.get(videoClipId) as HTMLVideoElement | undefined
+    if (!videoClip || !follower || !el) { setTrackMsg('Tracking media is not ready yet — press Play once so the video loads, then try again.'); return }
+    const tStart = Math.max(videoClip.start, follower.start, st.playhead)
+    const tEnd = Math.min(videoClip.end, follower.end)
+    if (tEnd <= tStart + 0.3) { setTrackMsg('Selected clip and video do not overlap long enough to track.'); return }
+    const seekEl = (time: number) => new Promise<void>((resolve) => {
+      let done = false
+      const finish = () => { if (!done) { done = true; resolve() } }
+      el.addEventListener('seeked', finish, { once: true })
+      try { el.currentTime = Math.max(0, time) } catch { finish(); return }
+      setTimeout(finish, 1200)
+    })
+    const W = 320, H = 180
+    const tmp = document.createElement('canvas'); tmp.width = W; tmp.height = H
+    const tctx = tmp.getContext('2d', { willReadFrequently: true })
+    if (!tctx) { setTrackMsg('Tracking canvas unavailable in this browser.'); return }
+    const grabGray = () => {
+      tctx.drawImage(el, 0, 0, W, H)
+      const d = tctx.getImageData(0, 0, W, H).data
+      const gray = new Float32Array(W * H)
+      for (let i = 0, p = 0; i < d.length; i += 4, p++) gray[p] = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]
+      return gray
+    }
+    el.pause()
+    try {
+      await seekEl(sourceTimeAt(videoClip, tStart - videoClip.start))
+      await new Promise(r => setTimeout(r, 120))
+      const first = grabGray()
+      const cw = Math.round((fx + canvasRef.current!.width / 2) / canvasRef.current!.width * W)
+      const chh = Math.round((fy + canvasRef.current!.height / 2) / canvasRef.current!.height * H)
+      const pw = 40, ph = 32
+      const px0 = Math.max(0, Math.min(W - pw, cw - pw / 2)), py0 = Math.max(0, Math.min(H - ph, chh - ph / 2))
+      const patch: number[] = []
+      for (let y = 0; y < ph; y += 2) for (let x = 0; x < pw; x += 2) patch.push(first[(py0 + y) * W + (px0 + x)])
+      const generated: any[] = []
+      const totalSteps = Math.max(1, Math.floor((tEnd - tStart) / 0.2))
+      let centerX = px0 + pw / 2, centerY = py0 + ph / 2
+      for (let s = 0; s <= totalSteps; s++) {
+        const absT = tStart + s * 0.2
+        if (s > 0) await seekEl(sourceTimeAt(videoClip, absT - videoClip.start))
+        const gray = s === 0 ? first : grabGray()
+        let best = Infinity, bx = centerX, by = centerY
+        const win = 42
+        for (let cy = Math.max(ph / 2, centerY - win); cy <= Math.min(H - ph / 2, centerY + win); cy += 2) {
+          for (let cx = Math.max(pw / 2, centerX - win); cx <= Math.min(W - pw / 2, centerX + win); cx += 2) {
+            let sad = 0
+            let idx = 0
+            const x0 = Math.round(cx - pw / 2), y0 = Math.round(cy - ph / 2)
+            for (let y = 0; y < ph; y += 2) {
+              const rowBase = (y0 + y) * W + x0
+              for (let x = 0; x < pw; x += 2) { sad += Math.abs(gray[rowBase + x] - patch[idx++]); if (sad >= best) break }
+              if (sad >= best) break
+            }
+            if (sad < best) { best = sad; bx = cx; by = cy }
+          }
+        }
+        centerX = bx; centerY = by
+        const edx = (bx / W) * (canvasRef.current!.width) - canvasRef.current!.width / 2
+        const edy = (by / H) * (canvasRef.current!.height) - canvasRef.current!.height / 2
+        generated.push({ t: Math.round((absT - follower.start) * 100) / 100, x: Math.round(edx), y: Math.round(edy) })
+        if (s % 5 === 0) setTrackMsg(`Tracking… ${Math.round((s / totalSteps) * 100)}%`)
+      }
+      const kept = (follower.keyframes || []).filter((k: any) => k.x == null && k.y == null)
+      const merged = [...kept, ...generated].sort((a: any, b: any) => a.t - b.t)
+      updateClip(followerId, { keyframes: merged })
+      setTrackMsg(`Tracking complete — ${generated.length} position keyframes written to the selected clip. Press Play to preview the follow.`)
+    } catch (err: any) {
+      setTrackMsg(`Tracking failed: ${err?.message || 'unknown error'}`)
+    } finally {
+      try { el.currentTime = sourceTimeAt(videoClip, Math.max(0, useEditorStore.getState().playhead - videoClip.start)) } catch {}
+      drawPreviewAt(useEditorStore.getState().playhead)
+    }
+  }
+
   function addKeyframe() {
     if (!selectedClip) return
     const local = Math.max(0, playhead - selectedClip.start)
@@ -555,7 +667,7 @@ export default function EditorPage() {
                 {panel === 'transitions' && <TransitionsPanel selected={selectedClip} onChange={updateClip} />}
                 {panel === 'filters' && <FiltersPanel selected={selectedClip} onChange={updateClip} />}
                 {panel === 'vfx' && <VfxPanel onAdd={(effectName: string)=>{ const end = Math.max(playhead + 3, edl.duration_seconds || playhead + 5); addClip('V2', normalizeClip({ id: uid('vfx'), type: 'effect', effectName, track: 'V2', name: effectName, start: playhead, end, x: 0, y: 0, scale: 1, opacity: 1, rotation: 0, speed: 1, volume: 1 }, 'V2')) }} />}
-                {panel === 'effects' && <EffectsPanel selected={selectedClip} onChange={updateClip} onAddKeyframe={addKeyframe} onClearKeyframes={clearKeyframes} />}
+                {panel === 'effects' && <EffectsPanel selected={selectedClip} onChange={updateClip} onAddKeyframe={addKeyframe} onClearKeyframes={clearKeyframes} onArmTrack={armTracking} trackingActive={!!tracking} trackMsg={trackMsg} />}
                 {panel === 'audio' && <AudioPanel onUpload={(f: File)=>handleUpload(f,'audio')} assets={edl.assets.filter(a=>a.type==='audio')} onAdd={addAssetToTimeline} onSfx={generateSfx} />}
                 {panel === 'templates' && <TemplatesPanelInline onApply={(tpl)=>{ useEditorStore.getState().applyTemplate(tpl) }} />}
                 {panel === 'aiTools' && (
@@ -575,7 +687,7 @@ export default function EditorPage() {
 
           <div className="center">
             <div className="preview-area">
-              <div className="preview-wrap">
+              <div className="preview-wrap" onClick={handleTrackClick} style={tracking ? { cursor: 'crosshair' } : undefined}>
                 <div style={{aspectRatio: edl.aspect_ratio === '9:16' ? '9/16' : edl.aspect_ratio === '1:1' ? '1/1' : '16/9', height: '100%', maxHeight:'100%', maxWidth:'100%', position:'relative', background:'#000'}}>
                   <canvas ref={canvasRef} style={{width:'100%',height:'100%',objectFit:'contain', background:'#000', display:'block'}} />
                 </div>
@@ -964,7 +1076,7 @@ function KeyframeGraph({ selected, onChange }: any) {
   )
 }
 
-function EffectsPanel({ selected, onChange, onAddKeyframe, onClearKeyframes }: any) {
+function EffectsPanel({ selected, onChange, onAddKeyframe, onClearKeyframes, onArmTrack, trackingActive, trackMsg }: any) {
   return (
     <div className="stack">
       <div className="muted" style={{fontSize:12}}>Opacity, scale, rotation and speed are also available in Clip properties. Keyframes support position, scale, opacity and rotation.</div>
@@ -999,6 +1111,11 @@ function EffectsPanel({ selected, onChange, onAddKeyframe, onClearKeyframes }: a
         </div>
       ) : <div className="muted" style={{fontSize:12}}>No keyframes.</div>}
       {selected && <KeyframeGraph selected={selected} onChange={onChange} />}
+      <div className="divider" />
+      <div className="section-title" style={{fontSize:13}}>Motion tracking</div>
+      <div className="muted" style={{fontSize:12}}>Select a text/sticker/image clip, arm tracking, then click the moving subject in the preview. The selected clip will follow it with generated position keyframes.</div>
+      <button className="btn btn-secondary" onClick={onArmTrack} disabled={!selected || trackingActive}>{trackingActive ? 'Click the subject in the preview…' : 'Track subject to this clip'}</button>
+      {trackMsg && <div className="notice" style={{fontSize:12}}>{trackMsg}</div>}
     </div>
   )
 }
