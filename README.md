@@ -57,6 +57,33 @@ celery -A config worker -l info --concurrency=1
 
 Auto Cut and server rendering also need `ffmpeg` (and `ffprobe`) on the worker machine; YouTube link import uses yt-dlp (installed from `requirements.txt`).
 
+### Desktop app (Windows .exe, Electron)
+The Electron shell (`frontend/electron/main.cjs`) loads the bundled frontend
+build and calls the backend at the origin baked in via `.env.desktop`.
+```bash
+cd frontend
+cp .env.desktop.example .env.desktop   # set VITE_API_BASE_URL to your deployed backend
+npm install
+npm run desktop:dev                    # run against an already-built dist/
+npm run desktop:build                  # NSIS installer + portable .exe in frontend/release/
+npm run desktop:pack                   # unpacked build in frontend/release/win-unpacked/
+```
+To load the hosted web app instead of the bundled UI, run with
+`VISIONCUT_SERVER_URL=https://your-visioncut-origin npm run desktop:dev`.
+
+### Android app (Capacitor)
+The native project lives in `frontend/android` (app id `ai.visioncut.app`).
+```bash
+cd frontend
+cp .env.mobile.example .env.mobile     # set VITE_API_BASE_URL to your deployed backend
+npm install
+npm run android:build                  # build:mobile + cap sync + gradlew assembleDebug
+```
+Prerequisites for the APK step: JDK 17+ (`JAVA_HOME` set) and the Android SDK
+(`ANDROID_HOME`, platform + build-tools installed, licenses accepted).
+Add the shell origin `https://localhost` to the backend's
+`CORS_ALLOWED_ORIGINS` and `CSRF_TRUSTED_ORIGINS` for the deployed API.
+
 ## Environment variables
 
 See `.env.example` — every key is listed with an empty value. Infrastructure keys (Django secret, database, Redis, R2, YouTube OAuth client) are env-only. End-user AI keys are never env vars: they are entered in Settings → AI Keys and stored encrypted in the database.
