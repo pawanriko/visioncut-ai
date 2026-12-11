@@ -15,6 +15,7 @@ const SIDEBAR = [
   { id:'stickers', label:'Stickers', icon:'◔' },
   { id:'transitions', label:'Transitions', icon:'◫' },
   { id:'filters', label:'Filters', icon:'◑' },
+  { id:'vfx', label:'VFX', icon:'✨' },
   { id:'effects', label:'Effects', icon:'✦' },
   { id:'audio', label:'Audio', icon:'♫' },
   { id:'templates', label:'Templates', icon:'▣' },
@@ -222,7 +223,7 @@ export default function EditorPage() {
 
   function snap(t:number) { return Math.round(t*10)/10 }
 
-  async function handleUpload(file: File, kind: 'video'|'image'|'audio') {
+  async function handleUpload(file: File, kind: 'video'|'image'|'audio', forceTrack?: string) {
     try {
       setErr('')
       const up = await api<any>('/api/projects/upload-url/', { method:'POST', body: JSON.stringify({ filename: file.name, content_type: file.type || 'application/octet-stream', size_bytes: file.size, kind }) })
@@ -241,7 +242,7 @@ export default function EditorPage() {
       }) })
       const a = assetRes.asset
       addAsset({ id:a.id, type:a.type, name:a.name, url:a.url, storage_key:a.storage_key, duration_seconds:a.duration_seconds, width:a.width, height:a.height })
-      const trackId = kind === 'audio' ? 'A1' : 'V1'
+      const trackId = forceTrack || (kind === 'audio' ? 'A1' : 'V1')
       const start = useEditorStore.getState().edl.duration_seconds || 0
       const dur = kind === 'image' ? 5 : Math.max(1, meta.duration || 5)
       addClip(trackId, normalizeClip({ id: uid('clip'), type: kind, track: trackId, name: file.name, start, end: start + dur, sourceStart: 0, sourceEnd: dur, assetId: a.id, storageKey: a.storage_key, src: a.url, x:0,y:0,scale:1,opacity:1,rotation:0,speed:1,volume:1 }, trackId))
@@ -304,9 +305,10 @@ export default function EditorPage() {
                 {panel === 'media' && <MediaPanel onUpload={handleUpload} assets={edl.assets} onAdd={addAssetToTimeline} />}
                 {panel === 'text' && <TextPanel onAdd={addTextClip} selected={selectedClip} onChange={updateClip} />}
                 {panel === 'captions' && <CaptionsPanel edl={edl} onAddCaption={(t: string,s: number,e: number)=>{ addClip('V2', normalizeClip({id:uid('cap'),type:'caption',track:'V2',name:'Caption',start:s,end:e,text:t,fontFamily:'Inter',fontSize:42,color:'#f5f5f5',background:'rgba(0,0,0,0.65)',x:0,y:300,scale:1,opacity:1,rotation:0,speed:1,volume:1},'V2')) }} />}
-                {panel === 'stickers' && <StickersPanel onAdd={(label)=>addClip('V2', normalizeClip({id:uid('stk'),type:'sticker',track:'V2',name:label,start:playhead,end:playhead+3,text:label,fontSize:72,x:0,y:0,scale:1,opacity:1,rotation:0,speed:1,volume:1,color:'#f5f5f5'},'V2'))} />}
+                {panel === 'stickers' && <StickersPanel onAdd={(label)=>addClip('V2', normalizeClip({id:uid('stk'),type:'sticker',track:'V2',name:label,start:playhead,end:playhead+3,text:label,fontSize:72,x:0,y:0,scale:1,opacity:1,rotation:0,speed:1,volume:1,color:'#f5f5f5'},'V2'))} onUploadSticker={(f: File)=>handleUpload(f,'image','V2')} />}
                 {panel === 'transitions' && <TransitionsPanel selected={selectedClip} onChange={updateClip} />}
                 {panel === 'filters' && <FiltersPanel selected={selectedClip} onChange={updateClip} />}
+                {panel === 'vfx' && <VfxPanel onAdd={(effectName: string)=>{ const end = Math.max(playhead + 3, edl.duration_seconds || playhead + 5); addClip('V2', normalizeClip({ id: uid('vfx'), type: 'effect', effectName, track: 'V2', name: effectName, start: playhead, end, x: 0, y: 0, scale: 1, opacity: 1, rotation: 0, speed: 1, volume: 1 }, 'V2')) }} />}
                 {panel === 'effects' && <EffectsPanel selected={selectedClip} onChange={updateClip} onAddKeyframe={addKeyframe} onClearKeyframes={clearKeyframes} />}
                 {panel === 'audio' && <AudioPanel onUpload={(f: File)=>handleUpload(f,'audio')} assets={edl.assets.filter(a=>a.type==='audio')} onAdd={addAssetToTimeline} />}
                 {panel === 'templates' && <TemplatesPanelInline onApply={(tpl)=>{ useEditorStore.getState().applyTemplate(tpl) }} />}
@@ -461,6 +463,8 @@ function TextPanel({ onAdd, selected, onChange }: any) {
           <div className="field"><label>Font size</label><input type="number" value={selected.fontSize||48} onChange={e=>onChange(selected.id,{fontSize:Number(e.target.value)})} /></div>
           <div className="field"><label>Color</label><input value={selected.color||'#f5f5f5'} onChange={e=>onChange(selected.id,{color:e.target.value})} /></div>
           <div className="field"><label>Font family</label><select value={selected.fontFamily||'Inter'} onChange={e=>onChange(selected.id,{fontFamily:e.target.value})}>{['Inter','Roboto','Poppins','Montserrat','Oswald','Playfair Display','Source Sans 3','Bebas Neue','Lora','JetBrains Mono','Caveat','DM Serif Display'].map(f=><option key={f} value={f}>{f}</option>)}</select></div>
+          <div className="field"><label>Entrance animation</label><select value={selected.textAnimation||'none'} onChange={e=>onChange(selected.id,{textAnimation:e.target.value})}>{['none','fade','pop','slide-up','bounce','typewriter'].map(a=><option key={a} value={a}>{a}</option>)}</select></div>
+          <div className="field"><label>Animation duration (s)</label><input type="number" step="0.1" min="0.1" max="3" value={selected.textAnimationDuration ?? 0.6} onChange={e=>onChange(selected.id,{textAnimationDuration:Number(e.target.value)})} /></div>
         </>
       )}
       <div className="muted" style={{fontSize:12}}>Tip: add text, then select it on the timeline to edit.</div>
@@ -479,14 +483,37 @@ function CaptionsPanel({ edl, onAddCaption }: any) {
   )
 }
 
-function StickersPanel({ onAdd }: { onAdd:(label:string)=>void }) {
-  const stickers = ['★','🔥','✅','❤️','😂','→','NEW','SALE','HOT','TIP','100%','💡','!','?','🎯','⚡']
+function StickersPanel({ onAdd, onUploadSticker }: { onAdd:(label:string)=>void; onUploadSticker:(f:File)=>void }) {
+  const stickers = ['★','🔥','✅','❤️','😂','→','NEW','SALE','HOT','TIP','100%','💡','!','?','🎯','⚡','♥','●','■','▲','👍','👏','🎉','💯','⭐','❗','✔','✚','➤','♡']
   return (
     <div className="stack">
       <div style={{display:'grid', gridTemplateColumns:'repeat(4,1fr)', gap:8}}>
         {stickers.map(s => <button key={s} className="btn btn-secondary" onClick={()=>onAdd(s)} style={{height:48,fontSize:18}}>{s}</button>)}
       </div>
-      <div className="muted" style={{fontSize:12}}>Click a sticker to add it to the timeline. You can also upload images from Media.</div>
+      <label className="btn btn-secondary" style={{cursor:'pointer'}}>Upload sticker image<input type="file" accept="image/png,image/webp,image/jpeg" style={{display:'none'}} onChange={e=>{const f=e.target.files?.[0]; if(f) onUploadSticker(f); e.currentTarget.value=''}} /></label>
+      <div className="muted" style={{fontSize:12}}>Click a sticker to add it on V2 at the playhead, or upload your own PNG/WebP sticker (transparent images work best).</div>
+    </div>
+  )
+}
+
+function VfxPanel({ onAdd }: { onAdd:(effectName:string)=>void }) {
+  const effects = [
+    { id:'grain', name:'Film Grain', desc:'Animated analog noise texture over the whole frame.' },
+    { id:'vignette', name:'Vignette', desc:'Darkened edges for a cinematic frame.' },
+    { id:'spotlight', name:'Spotlight', desc:'Dark surround with a clear centre — focuses attention.' },
+    { id:'light-leak', name:'Light Leak', desc:'Warm moving light bloom drifting across the frame.' },
+    { id:'particles', name:'Particles', desc:'Floating dust/sparkle particles.' },
+  ]
+  return (
+    <div className="stack">
+      <div className="muted" style={{fontSize:12}}>VFX overlays are full-frame effects placed on V2 at the playhead. Select the effect clip on the timeline to change its opacity/position or trim its length.</div>
+      {effects.map(e => (
+        <div key={e.id} className="card" style={{padding:12}}>
+          <div style={{fontWeight:600, fontSize:13}}>{e.name}</div>
+          <div className="muted" style={{fontSize:12, margin:'4px 0 8px'}}>{e.desc}</div>
+          <button className="btn btn-secondary" onClick={()=>onAdd(e.id)}>Add effect</button>
+        </div>
+      ))}
     </div>
   )
 }
@@ -503,13 +530,36 @@ function TransitionsPanel({ selected, onChange }: any) {
 }
 
 function FiltersPanel({ selected, onChange }: any) {
-  const filters = ['none','cinematic','warm','cool','vintage','black & white','vivid','contrast']
-  return (
-    <div className="stack">
-      <div className="field"><label>Filter</label><select value={selected?.filter || 'none'} onChange={e=>selected && onChange(selected.id,{filter:e.target.value})} disabled={!selected}>{filters.map(f=><option key={f} value={f}>{f}</option>)}</select></div>
-      <div className="field"><label>Intensity (0–100)</label><input type="range" min={0} max={100} value={selected?.filterIntensity ?? 100} onChange={e=>selected && onChange(selected.id,{filterIntensity:Number(e.target.value)})} disabled={!selected} /></div>
+  const filters = ['none','cinematic','warm','cool','vintage','black & white','vivid','contrast','golden','noir','pastel','cyberpunk','dreamy','retro','mono','sharpen']
+  const adj = (key: string, label: string) => (
+    <div className="field">
+      <label>{label} ({selected?.[key] ?? 0})</label>
+      <input type="range" min={-100} max={100} value={selected?.[key] ?? 0} onChange={e=>selected && onChange(selected.id,{[key]:Number(e.target.value)})} disabled={!selected} />
     </div>
   )
+  return (
+    <div className="stack">
+      <div className="muted" style={{fontSize:12}}>Select a video/image clip on the timeline, then pick a filter look. Adjustments layer on top of any filter.</div>
+      <div className="field"><label>Filter</label><select value={selected?.filter || 'none'} onChange={e=>selected && onChange(selected.id,{filter:e.target.value})} disabled={!selected}>{filters.map(f=><option key={f} value={f}>{f}</option>)}</select></div>
+      <div className="field"><label>Intensity (0–100)</label><input type="range" min={0} max={100} value={selected?.filterIntensity ?? 100} onChange={e=>selected && onChange(selected.id,{filterIntensity:Number(e.target.value)})} disabled={!selected} /></div>
+      <div className="divider" />
+      <div className="section-title" style={{fontSize:13}}>Adjust</div>
+      {adj('brightness','Brightness')}
+      {adj('contrast','Contrast')}
+      {adj('saturation','Saturation')}
+      <button className="btn btn-ghost" onClick={()=>selected && onChange(selected.id,{brightness:0,contrast:0,saturation:0})} disabled={!selected}>Reset adjustments</button>
+    </div>
+  )
+}
+
+function t_kf(k: any): string {
+  const parts: string[] = []
+  if (k.x != null) parts.push(`x${Math.round(k.x)}`)
+  if (k.y != null) parts.push(`y${Math.round(k.y)}`)
+  if (k.scale != null) parts.push(`s${Number(k.scale).toFixed(2)}`)
+  if (k.opacity != null) parts.push(`o${Number(k.opacity).toFixed(2)}`)
+  if (k.rotation != null) parts.push(`r${Math.round(k.rotation)}°`)
+  return parts.length ? ` · ${parts.join(' ')}` : ''
 }
 
 function EffectsPanel({ selected, onChange, onAddKeyframe, onClearKeyframes }: any) {
@@ -522,7 +572,17 @@ function EffectsPanel({ selected, onChange, onAddKeyframe, onClearKeyframes }: a
       <div className="divider" />
       <div className="muted" style={{fontSize:12}}>Keyframes: move playhead, set transform, then add keyframe.</div>
       <div className="row"><button className="btn btn-secondary" onClick={onAddKeyframe} disabled={!selected}>Add keyframe</button><button className="btn btn-ghost" onClick={onClearKeyframes} disabled={!selected}>Clear</button></div>
-      {selected?.keyframes?.length ? <div className="muted" style={{fontSize:12}}>{selected.keyframes.length} keyframe(s)</div> : <div className="muted" style={{fontSize:12}}>No keyframes.</div>}
+      {selected?.keyframes?.length ? (
+        <div className="stack">
+          <div className="muted" style={{fontSize:12}}>{selected.keyframes.length} keyframe(s)</div>
+          {selected.keyframes.map((k: any, i: number) => (
+            <div key={i} className="list-row" style={{padding:8}}>
+              <span className="mono" style={{fontSize:12}}>@{Number(k.t).toFixed(2)}s{t_kf(k)}</span>
+              <button className="btn btn-ghost" onClick={()=>onChange(selected.id,{keyframes:selected.keyframes.filter((_:any,j:number)=>j!==i)})}>✕</button>
+            </div>
+          ))}
+        </div>
+      ) : <div className="muted" style={{fontSize:12}}>No keyframes.</div>}
     </div>
   )
 }

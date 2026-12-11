@@ -1,18 +1,51 @@
 import type { Clip } from './types'
-import { clipTransformAt, filterToCanvas, transitionAlpha } from './renderUtils'
+import { clipTransformAt, filterToCanvas, transitionAlpha, transitionEdge, clamp01, easeOutCubic, easeOutBack, easeOutBounce } from './renderUtils'
 
 export function drawClipToCanvas(ctx: CanvasRenderingContext2D, clip: Clip, mediaEl: HTMLVideoElement | HTMLImageElement | null, w: number, h: number, localTime?: number) {
-  ctx.save()
   const t = localTime ?? 0
   const dur = Math.max(0.0001, (clip.end - clip.start))
+
+  // VFX overlays are full-frame effects: they ignore clip transform and are
+  // drawn in canvas space (grain/vignette/light-leak/particles/spotlight).
+  if (clip.type === 'effect') {
+    drawEffect(ctx, clip.effectName || 'vignette', w, h, t, clip.opacity ?? 1)
+    return
+  }
+
+  ctx.save()
   const tr = clipTransformAt(clip, t)
   const ta = transitionAlpha(clip, t, dur)
-  ctx.globalAlpha = (tr.opacity ?? 1) * ta
-  const cx = w/2 + (tr.x || 0)
-  const cy = h/2 + (tr.y || 0)
+  const edge = transitionEdge(clip, t, dur)
+  const trans = (clip.transition || 'cut').toLowerCase()
+
+  // Text entrance animations adjust alpha/scale/offset before drawing.
+  let animAlpha = 1, animScale = 1, animOffY = 0, visibleText: string | null = null
+  if (clip.type === 'text' || clip.type === 'caption' || clip.type === 'sticker') {
+    const anim = (clip.textAnimation || 'none').toLowerCase()
+    const adur = Math.max(0.05, Number(clip.textAnimationDuration ?? 0.6))
+    const p = clamp01(t / adur)
+    if (anim === 'fade') animAlpha = p
+    else if (anim === 'pop') { animScale = Math.max(0.01, easeOutBack(p)); animAlpha = clamp01(p * 1.5) }
+    else if (anim === 'slide-up') { animOffY = (1 - easeOutCubic(p)) * 60; animAlpha = p }
+    else if (anim === 'bounce') { animScale = Math.max(0.01, easeOutBounce(p)); animAlpha = clamp01(p * 2) }
+    else if (anim === 'typewriter') {
+      const full = clip.text || ''
+      const chars = Math.floor(full.length * clamp01(t / Math.max(0.2, Math.min(dur * 0.85, full.length * 0.055))))
+      visibleText = full.slice(0, chars)
+    }
+  }
+
+  // Transition movements at clip edges (zoom in/out, slide).
+  let transScale = 1, transOffX = 0
+  if (trans === 'zoom') transScale = 0.82 + 0.18 * edge
+  else if (trans === 'slide') transOffX = (1 - edge) * w * 0.12
+
+  ctx.globalAlpha = (tr.opacity ?? 1) * ta * animAlpha
+  const cx = w/2 + (tr.x || 0) + transOffX
+  const cy = h/2 + (tr.y || 0) + animOffY
   ctx.translate(cx, cy)
   ctx.rotate(((tr.rotation || 0) * Math.PI) / 180)
-  const scale = tr.scale || 1
+  const scale = (tr.scale || 1) * animScale * transScale
   ctx.scale(scale, scale)
   if (clip.type === 'video' || clip.type === 'image') {
     if (mediaEl) {
@@ -20,12 +53,20 @@ export function drawClipToCanvas(ctx: CanvasRenderingContext2D, clip: Clip, medi
       const ih = (mediaEl as any).videoHeight || (mediaEl as any).naturalHeight || h
       const fit = Math.min(w/iw, h/ih)
       const dw = iw*fit, dh = ih*fit
-      ctx.filter = filterToCanvas(clip.filter, clip.filterIntensity ?? 100)
+      ctx.save()
+      if (trans === 'wipe') {
+        // Reveal width grows from the left edge during in/out transitions.
+        ctx.beginPath()
+        ctx.rect(-dw/2, -dh/2, dw * Math.max(0.001, edge), dh)
+        ctx.clip()
+      }
+      ctx.filter = filterToCanvas(clip.filter, clip.filterIntensity ?? 100, clip)
       ctx.drawImage(mediaEl as any, -dw/2, -dh/2, dw, dh)
       ctx.filter = 'none'
+      ctx.restore()
     }
   } else if (clip.type === 'text' || clip.type === 'caption' || clip.type === 'sticker') {
-    const text = clip.text || ''
+    const text = visibleText ?? (clip.text || '')
     const fontSize = clip.fontSize || 48
     ctx.font = `600 ${fontSize}px ${clip.fontFamily || 'Inter, sans-serif'}`
     ctx.textAlign = 'center'
@@ -41,6 +82,73 @@ export function drawClipToCanvas(ctx: CanvasRenderingContext2D, clip: Clip, medi
     }
     ctx.fillStyle = clip.color || '#f5f5f5'
     ctx.fillText(text, 0, 0)
+    // Typewriter caret while typing.
+    if (visibleText !== null && t < dur * 0.85) {
+      ctx.fillRect(metrics.width/2 + 2, -fontSize/2, 3, fontSize)
+    }
+  }
+  ctx.restore()
+}
+
+function hash01(n: number): number {
+  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453
+  return x - Math.floor(x)
+}
+
+function drawEffect(ctx: CanvasRenderingContext2D, name: string, w: number, h: number, t: number, opacity: number) {
+  ctx.save()
+  ctx.globalAlpha = Math.max(0, Math.min(1, opacity))
+  if (name === 'grain') {
+    const cols = Math.max(60, Math.floor(w / 6)), rows = Math.max(34, Math.floor(h / 6))
+    const cw = w / cols, ch = h / rows
+    const frame = Math.floor(t * 12)
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < cols; x++) {
+        const v = Math.floor(hash01((frame * 7919 + y * 131 + x * 17)) * 255)
+        ctx.fillStyle = `rgba(${v},${v},${v},0.13)`
+        ctx.fillRect(x * cw, y * ch, cw + 1, ch + 1)
+      }
+    }
+  } else if (name === 'vignette') {
+    const g = ctx.createRadialGradient(w/2, h/2, Math.min(w, h) * 0.35, w/2, h/2, Math.max(w, h) * 0.75)
+    g.addColorStop(0, 'rgba(0,0,0,0)')
+    g.addColorStop(1, 'rgba(0,0,0,0.62)')
+    ctx.fillStyle = g
+    ctx.fillRect(0, 0, w, h)
+  } else if (name === 'spotlight') {
+    const g = ctx.createRadialGradient(w/2, h/2, Math.min(w, h) * 0.18, w/2, h/2, Math.max(w, h) * 0.62)
+    g.addColorStop(0, 'rgba(0,0,0,0)')
+    g.addColorStop(1, 'rgba(0,0,0,0.78)')
+    ctx.fillStyle = g
+    ctx.fillRect(0, 0, w, h)
+  } else if (name === 'light-leak') {
+    ctx.globalCompositeOperation = 'screen'
+    const lx = w * (0.5 + 0.38 * Math.sin(t * 0.9))
+    const ly = h * (0.35 + 0.3 * Math.cos(t * 0.7))
+    const r = Math.max(w, h) * 0.55
+    const g1 = ctx.createRadialGradient(lx, ly, 0, lx, ly, r)
+    g1.addColorStop(0, 'rgba(255,150,60,0.55)')
+    g1.addColorStop(1, 'rgba(255,150,60,0)')
+    ctx.fillStyle = g1
+    ctx.fillRect(0, 0, w, h)
+    const g2 = ctx.createRadialGradient(w - lx, h - ly, 0, w - lx, h - ly, r * 0.7)
+    g2.addColorStop(0, 'rgba(255,60,140,0.35)')
+    g2.addColorStop(1, 'rgba(255,60,140,0)')
+    ctx.fillStyle = g2
+    ctx.fillRect(0, 0, w, h)
+  } else if (name === 'particles') {
+    ctx.fillStyle = '#ffffff'
+    for (let i = 0; i < 70; i++) {
+      const speed = 12 + hash01(i * 3 + 1) * 36
+      const drift = (hash01(i * 7 + 2) - 0.5) * 30
+      const x = (hash01(i * 5 + 3) * w + t * drift + w) % w
+      const y = (hash01(i * 11 + 4) * h + t * speed) % h
+      const r = 1 + hash01(i * 13 + 5) * 2.6
+      ctx.globalAlpha = Math.max(0, Math.min(1, opacity)) * (0.35 + 0.6 * hash01(i * 17 + 6))
+      ctx.beginPath()
+      ctx.arc(x, y, r, 0, Math.PI * 2)
+      ctx.fill()
+    }
   }
   ctx.restore()
 }

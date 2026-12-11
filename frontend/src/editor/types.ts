@@ -1,5 +1,5 @@
 export type TrackKind = 'video' | 'audio'
-export type ClipType = 'video' | 'image' | 'audio' | 'text' | 'caption' | 'sticker'
+export type ClipType = 'video' | 'image' | 'audio' | 'text' | 'caption' | 'sticker' | 'effect'
 
 export type Clip = {
   id: string
@@ -30,8 +30,17 @@ export type Clip = {
   // filter/effect
   filter?: string
   filterIntensity?: number
+  // adjustment sliders (-100..100) layered on top of the filter preset
+  brightness?: number
+  contrast?: number
+  saturation?: number
   transition?: string
   transitionDuration?: number
+  // text/caption entrance animation
+  textAnimation?: string
+  textAnimationDuration?: number
+  // VFX overlay clips (type === 'effect')
+  effectName?: string
   // keyframes (time is seconds relative to clip start)
   keyframes?: { t: number; x?: number; y?: number; scale?: number; opacity?: number; rotation?: number }[]
 }

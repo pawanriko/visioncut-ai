@@ -37,19 +37,59 @@ function pick(k: any) {
 function def(v:any, d:number){ return v==null?d:Number(v) }
 function lerp(a:number,b:number,p:number){ return a + (b-a)*p }
 
-export function filterToCanvas(filter?: string, intensity: number = 100): string {
+export function filterToCanvas(filter?: string, intensity: number = 100, adj?: { brightness?: number; contrast?: number; saturation?: number }): string {
   const amt = Math.max(0, Math.min(100, intensity)) / 100
+  let base = 'none'
   switch ((filter||'none').toLowerCase()) {
-    case 'cinematic': return `contrast(${1+0.2*amt}) saturate(${1-0.1*amt}) brightness(${1-0.05*amt})`
-    case 'warm': return `sepia(${0.25*amt}) saturate(${1+0.2*amt}) brightness(${1+0.03*amt})`
-    case 'cool': return `saturate(${1-0.05*amt}) brightness(${1+0.02*amt}) hue-rotate(${(-15*amt)}deg)`
-    case 'vintage': return `sepia(${0.45*amt}) contrast(${1-0.05*amt}) saturate(${1-0.2*amt})`
+    case 'cinematic': base = `contrast(${1+0.2*amt}) saturate(${1-0.1*amt}) brightness(${1-0.05*amt})`; break
+    case 'warm': base = `sepia(${0.25*amt}) saturate(${1+0.2*amt}) brightness(${1+0.03*amt})`; break
+    case 'cool': base = `saturate(${1-0.05*amt}) brightness(${1+0.02*amt}) hue-rotate(${(-15*amt)}deg)`; break
+    case 'vintage': base = `sepia(${0.45*amt}) contrast(${1-0.05*amt}) saturate(${1-0.2*amt})`; break
     case 'black & white':
-    case 'bw': return `grayscale(${1*amt}) contrast(${1+0.1*amt})`
-    case 'vivid': return `saturate(${1+0.5*amt}) contrast(${1+0.1*amt})`
-    case 'contrast': return `contrast(${1+0.35*amt}) saturate(${1+0.05*amt})`
-    default: return 'none'
+    case 'bw': base = `grayscale(${1*amt}) contrast(${1+0.1*amt})`; break
+    case 'vivid': base = `saturate(${1+0.5*amt}) contrast(${1+0.1*amt})`; break
+    case 'contrast': base = `contrast(${1+0.35*amt}) saturate(${1+0.05*amt})`; break
+    case 'golden': base = `sepia(${0.35*amt}) saturate(${1+0.25*amt}) brightness(${1+0.08*amt})`; break
+    case 'noir': base = `grayscale(${1*amt}) contrast(${1+0.45*amt}) brightness(${1-0.08*amt})`; break
+    case 'pastel': base = `saturate(${1-0.35*amt}) brightness(${1+0.12*amt}) contrast(${1-0.1*amt})`; break
+    case 'cyberpunk': base = `saturate(${1+0.6*amt}) contrast(${1+0.15*amt}) hue-rotate(${20*amt}deg)`; break
+    case 'dreamy': base = `brightness(${1+0.15*amt}) contrast(${1-0.18*amt}) saturate(${1+0.1*amt})`; break
+    case 'retro': base = `sepia(${0.3*amt}) hue-rotate(${(-25*amt)}deg) saturate(${1-0.15*amt})`; break
+    case 'mono': base = `grayscale(${1*amt})`; break
+    case 'sharpen': base = `contrast(${1+0.25*amt}) brightness(${1+0.03*amt}) saturate(${1+0.1*amt})`; break
   }
+  const parts: string[] = []
+  if (base !== 'none') parts.push(base)
+  const b = Number(adj?.brightness ?? 0), c = Number(adj?.contrast ?? 0), s = Number(adj?.saturation ?? 0)
+  if (b) parts.push(`brightness(${1 + b / 100})`)
+  if (c) parts.push(`contrast(${1 + c / 100})`)
+  if (s) parts.push(`saturate(${1 + s / 100})`)
+  return parts.length ? parts.join(' ') : 'none'
+}
+
+/** Edge progress (0..1) for clip-edge transitions, used by zoom/slide/wipe. */
+export function transitionEdge(clip: Clip, localTime: number, clipDuration: number): number {
+  const t = (clip.transition || 'cut').toLowerCase()
+  const d = Math.max(0, Math.min(clipDuration / 2, Number(clip.transitionDuration ?? 0.5)))
+  if (t === 'cut' || t === 'none' || t === '' || d <= 0) return 1
+  const pin = clamp01(localTime / d)
+  const pout = clamp01((clipDuration - localTime) / d)
+  return Math.min(pin, pout)
+}
+
+export function clamp01(n: number): number { return Math.max(0, Math.min(1, n)) }
+export function easeOutCubic(p: number): number { const x = clamp01(p); return 1 - Math.pow(1 - x, 3) }
+export function easeOutBack(p: number): number {
+  const x = clamp01(p); const c1 = 1.70158; const c3 = c1 + 1
+  return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2)
+}
+export function easeOutBounce(p: number): number {
+  let x = clamp01(p)
+  const n1 = 7.5625, d1 = 2.75
+  if (x < 1 / d1) return n1 * x * x
+  if (x < 2 / d1) return n1 * (x -= 1.5 / d1) * x + 0.75
+  if (x < 2.5 / d1) return n1 * (x -= 2.25 / d1) * x + 0.9375
+  return n1 * (x -= 2.625 / d1) * x + 0.984375
 }
 
 export function transitionAlpha(clip: Clip, localTime: number, clipDuration: number): number {
@@ -60,4 +100,3 @@ export function transitionAlpha(clip: Clip, localTime: number, clipDuration: num
   if (localTime > clipDuration - d) return clamp01((clipDuration - localTime) / d)
   return 1
 }
-function clamp01(n:number){ return Math.max(0, Math.min(1, n)) }

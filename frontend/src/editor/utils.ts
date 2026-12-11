@@ -76,7 +76,10 @@ export function normalizeClip(c: any, track='V1'): Clip {
     text: c?.text, fontFamily: c?.fontFamily || c?.font_family, fontSize: Number(c?.fontSize || c?.font_size || 48),
     color: c?.color || '#f5f5f5', background: c?.background || 'transparent',
     filter: c?.filter || 'none', filterIntensity: Number(c?.filterIntensity ?? c?.filter_intensity ?? 100),
+    brightness: Number(c?.brightness ?? 0), contrast: Number(c?.contrast ?? 0), saturation: Number(c?.saturation ?? 0),
     transition: c?.transition || 'cut', transitionDuration: Number(c?.transitionDuration ?? c?.transition_duration ?? 0.5),
+    textAnimation: c?.textAnimation || c?.text_animation || 'none', textAnimationDuration: Number(c?.textAnimationDuration ?? c?.text_animation_duration ?? 0.6),
+    effectName: c?.effectName || c?.effect_name || '',
     keyframes: Array.isArray(c?.keyframes) ? c.keyframes.map((k:any)=>({t:Number(k.t||0), x:k.x!=null?Number(k.x):undefined, y:k.y!=null?Number(k.y):undefined, scale:k.scale!=null?Number(k.scale):undefined, opacity:k.opacity!=null?Number(k.opacity):undefined, rotation:k.rotation!=null?Number(k.rotation):undefined})) : undefined,
   }
 }
