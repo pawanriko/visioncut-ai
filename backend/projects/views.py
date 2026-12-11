@@ -10,7 +10,7 @@ from django.conf import settings
 from django.db import transaction
 
 from .models import Project, Asset
-from .storage import presign_put, presign_get
+from .storage import presign_put, presign_get, download_to_path, upload_fileobj
 
 
 def _json(request: HttpRequest):
@@ -342,6 +342,75 @@ def asset_detail(request, asset_id):
         return JsonResponse({'asset': _asset_payload(a)})
     a.delete()
     return JsonResponse({'ok': True})
+
+
+@login_required
+@require_POST
+def asset_remove_bg(request, asset_id):
+    """Remove the background of an image asset via remove.bg (user's BYOK key).
+
+    Creates a new transparent PNG asset; the original is untouched.
+    """
+    import io
+    import os
+    import tempfile
+    from pathlib import Path as _Path
+
+    asset = get_object_or_404(Asset, id=asset_id, owner=request.user)
+    if asset.type != Asset.TYPE_IMAGE:
+        return JsonResponse({'error': 'Background removal works on image assets.'}, status=400)
+    if not asset.storage_key:
+        return JsonResponse({'error': 'This image asset has no stored file.'}, status=400)
+
+    from accounts.services import get_user_api_key
+    from accounts.models import AIProviderKey
+    key_record = get_user_api_key(request.user, AIProviderKey.PROVIDER_REMOVEBG)
+    if not key_record or not key_record.get_key():
+        return JsonResponse({
+            'error': 'Add your remove.bg API key in Settings → AI Keys to remove backgrounds.',
+            'code': 'byok_required',
+        }, status=402)
+
+    from .bgremove import remove_background
+    tmp_path = None
+    try:
+        suffix = _Path(asset.name).suffix.lower() or '.png'
+        if not suffix.startswith('.') or len(suffix) > 10:
+            suffix = '.png'
+        fd, tmp_path = tempfile.mkstemp(prefix='bgremove_', suffix=suffix)
+        os.close(fd)
+        download_to_path(asset.storage_key, tmp_path)
+        with open(tmp_path, 'rb') as fh:
+            image_bytes = fh.read()
+        png_bytes = remove_background(image_bytes, key_record.get_key())
+    except RuntimeError as exc:
+        return JsonResponse({'error': str(exc)[:500], 'code': 'bg_remove_failed'}, status=400)
+    except Exception as exc:
+        return JsonResponse({'error': f'Background removal failed: {exc.__class__.__name__}.'}, status=400)
+    finally:
+        if tmp_path:
+            try:
+                os.remove(tmp_path)
+            except Exception:
+                pass
+
+    storage_key = f"uploads/{request.user.id}/nobg/{uuid.uuid4().hex}.png"
+    upload_fileobj(io.BytesIO(png_bytes), storage_key, content_type='image/png')
+    stem = _Path(asset.name).stem or 'image'
+    new_asset = Asset.objects.create(
+        owner=request.user,
+        project=asset.project,
+        type=Asset.TYPE_IMAGE,
+        source=Asset.SOURCE_GENERATED,
+        name=f'{stem} (bg removed).png',
+        storage_key=storage_key,
+        content_type='image/png',
+        size_bytes=len(png_bytes),
+        width=asset.width,
+        height=asset.height,
+        metadata={'kind': 'bg_removed', 'source_asset_id': str(asset.id)},
+    )
+    return JsonResponse({'asset': _asset_payload(new_asset)}, status=201)
 
 
 @login_required

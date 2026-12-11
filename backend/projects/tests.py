@@ -139,6 +139,46 @@ class YouTubeLinkImportTests(TestCase):
         self.assertIn('valid YouTube video link', data.get('error', ''))
 
 
+class BgRemoveTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username='u8', password='pass12345')
+        self.client = Client()
+        self.client.login(username='u8', password='pass12345')
+        self.project = Project.objects.create(owner=self.user, name='P7')
+        self.asset = Asset.objects.create(owner=self.user, project=self.project, type=Asset.TYPE_IMAGE, name='photo.jpg', storage_key='uploads/8/photo.jpg')
+
+    def test_remove_bg_requires_removebg_key(self):
+        res = self.client.post(f'/api/projects/assets/{self.asset.id}/remove-bg/')
+        self.assertEqual(res.status_code, 402)
+        self.assertEqual(res.json().get('code'), 'byok_required')
+
+    def test_remove_bg_creates_transparent_asset(self):
+        from accounts.models import AIProviderKey
+        key = AIProviderKey.objects.create(user=self.user, provider='removebg')
+        key.set_key('test-remove-bg-key')
+        key.save()
+
+        def fake_download(storage_key, dest):
+            with open(dest, 'wb') as f:
+                f.write(b'fake-jpeg-bytes')
+            return dest
+
+        class FakeResp:
+            status_code = 200
+            content = b'\\x89PNG-fake-transparent'
+
+        with patch('projects.views.download_to_path', side_effect=fake_download), \
+             patch('projects.bgremove.requests.post', return_value=FakeResp()) as mock_post:
+            res = self.client.post(f'/api/projects/assets/{self.asset.id}/remove-bg/')
+        self.assertEqual(res.status_code, 201)
+        mock_post.assert_called_once()
+        self.assertEqual(mock_post.call_args.kwargs['headers']['X-Api-Key'], 'test-remove-bg-key')
+        new_asset = Asset.objects.get(id=res.json()['asset']['id'])
+        self.assertEqual(new_asset.type, Asset.TYPE_IMAGE)
+        self.assertEqual(new_asset.metadata.get('kind'), 'bg_removed')
+        self.assertEqual(new_asset.metadata.get('source_asset_id'), str(self.asset.id))
+
+
 class AutoCutBYOKGateTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username='u5', password='pass12345')

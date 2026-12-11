@@ -26,12 +26,14 @@ class AIProviderKey(models.Model):
     PROVIDER_OPENAI = 'openai'
     PROVIDER_CUSTOM = 'custom'
     PROVIDER_ELEVENLABS = 'elevenlabs'
+    PROVIDER_REMOVEBG = 'removebg'
     PROVIDER_CHOICES = [
         (PROVIDER_OPENROUTER, 'OpenRouter'),
         (PROVIDER_GEMINI, 'Gemini'),
         (PROVIDER_OPENAI, 'OpenAI'),
         (PROVIDER_CUSTOM, 'Custom provider'),
         (PROVIDER_ELEVENLABS, 'ElevenLabs'),
+        (PROVIDER_REMOVEBG, 'remove.bg'),
     ]
 
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='ai_keys')
