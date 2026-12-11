@@ -1,4 +1,20 @@
-# VisionCut AI
+<h1 align="center">🎬 VisionCut AI</h1>
+
+<p align="center"><b>AI video editor in your browser</b> — import, auto-cut, edit on a multi-track timeline, then export & publish.</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/React-61DAFB?style=for-the-badge&logo=react&logoColor=black" alt="React">
+  <img src="https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript">
+  <img src="https://img.shields.io/badge/Vite-646CFF?style=for-the-badge&logo=vite&logoColor=white" alt="Vite">
+  <img src="https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python">
+  <img src="https://img.shields.io/badge/Django-092E20?style=for-the-badge&logo=django&logoColor=white" alt="Django">
+  <img src="https://img.shields.io/badge/PostgreSQL-4169E1?style=for-the-badge&logo=postgresql&logoColor=white" alt="PostgreSQL">
+  <img src="https://img.shields.io/badge/Redis-DC382D?style=for-the-badge&logo=redis&logoColor=white" alt="Redis">
+  <img src="https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white" alt="Docker">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge" alt="MIT License"></a>
+</p>
+
+<img src="screenshots/editor.jpg" alt="VisionCut AI editor — media panel, preview player and multi-track timeline" width="100%" />
 
 VisionCut AI is an AI-powered video editor web app — v1 is an editor only (no video generation). Upload a video file or import one from a YouTube link, auto-cut it into short vertical clips, refine the result on a multi-track timeline, then export or publish. AI features run on your own API key (BYOK), so the tool itself carries no AI cost.
 
