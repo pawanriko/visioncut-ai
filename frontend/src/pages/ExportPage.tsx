@@ -190,6 +190,8 @@ type AnyClip = any
 async function renderInBrowser(edl: any, width: number, height: number, onProgress:(p:number)=>void, isCanceled:()=>boolean, quality:'high'|'medium'): Promise<Blob> {
   const clips: AnyClip[] = (edl.tracks || []).flatMap((t:any) => (t.clips||[]).map((c:any)=>({ ...c, trackKind: t.kind, trackId: t.id })))
   const hiddenTracks = new Set((edl.tracks || []).filter((t:any) => t.hidden).map((t:any) => t.id))
+  const trackRank: Record<string, number> = {}
+  ;(edl.tracks || []).forEach((t:any, i:number) => { trackRank[t.id] = (edl.tracks.length - i) })
   const duration = Math.max(0.1, edl.duration_seconds || 0)
   const fps = 30
   const totalFrames = Math.max(1, Math.floor(duration * fps))
@@ -222,12 +224,12 @@ async function renderInBrowser(edl: any, width: number, height: number, onProgre
   const hasWebCodecs = typeof (window as any).VideoEncoder !== 'undefined'
   if (hasWebCodecs) {
     try {
-      return await renderWithWebCodecs({ canvas, ctx, clips, mediaMap, duration, fps, totalFrames, width, height, onProgress, isCanceled, mixedAudio, quality, backgroundMode: edl.backgroundMode || 'black', hiddenTracks })
+      return await renderWithWebCodecs({ canvas, ctx, clips, mediaMap, duration, fps, totalFrames, width, height, onProgress, isCanceled, mixedAudio, quality, backgroundMode: edl.backgroundMode || 'black', hiddenTracks, trackRank })
     } catch (e) {
       console.warn('WebCodecs export failed, falling back to MediaRecorder', e)
     }
   }
-  return await renderWithMediaRecorder({ canvas, ctx, clips, mediaMap, duration, fps, totalFrames, width, height, onProgress, isCanceled, mixedAudio, quality, backgroundMode: edl.backgroundMode || 'black', hiddenTracks })
+  return await renderWithMediaRecorder({ canvas, ctx, clips, mediaMap, duration, fps, totalFrames, width, height, onProgress, isCanceled, mixedAudio, quality, backgroundMode: edl.backgroundMode || 'black', hiddenTracks, trackRank })
 }
 
 async function renderMixedAudio(clips: AnyClip[], mediaMap: Map<string, any>, duration: number, edl?: any): Promise<AudioBuffer | null> {
@@ -346,7 +348,7 @@ async function renderWithWebCodecs(opts: any): Promise<Blob> {
   for (let i = 0; i < totalFrames; i++) {
     if (isCanceled()) { try { videoEncoder.close() } catch {}; throw new Error('canceled') }
     const t = i / fps
-    await drawFrame(ctx, clips, mediaMap, t, width, height, opts.backgroundMode || 'black', opts.hiddenTracks)
+    await drawFrame(ctx, clips, mediaMap, t, width, height, opts.backgroundMode || 'black', opts.hiddenTracks, opts.trackRank)
     const frame = new (window as any).VideoFrame(canvas, { timestamp: i * frameDurationUs, duration: frameDurationUs })
     videoEncoder.encode(frame, { keyFrame: i % (fps * 2) === 0 })
     frame.close()
@@ -393,7 +395,7 @@ async function renderWithMediaRecorder(opts: any): Promise<Blob> {
   for (let i = 0; i < totalFrames; i++) {
     if (isCanceled()) { try { rec.stop() } catch {}; if (liveCtx) try{liveCtx.close()}catch{}; throw new Error('canceled') }
     const t = i / fps
-    await drawFrame(ctx, clips, mediaMap, t, width, height, opts.backgroundMode || 'black', opts.hiddenTracks)
+    await drawFrame(ctx, clips, mediaMap, t, width, height, opts.backgroundMode || 'black', opts.hiddenTracks, opts.trackRank)
     if (i % 5 === 0) onProgress(Math.round((i / totalFrames) * 100))
     await sleep(1000 / fps)
   }
@@ -404,9 +406,10 @@ async function renderWithMediaRecorder(opts: any): Promise<Blob> {
   return await done
 }
 
-async function drawFrame(ctx: CanvasRenderingContext2D, clips: any[], mediaMap: Map<string, any>, t: number, w: number, h: number, backgroundMode = 'black', hiddenTracks?: Set<string>) {
+async function drawFrame(ctx: CanvasRenderingContext2D, clips: any[], mediaMap: Map<string, any>, t: number, w: number, h: number, backgroundMode = 'black', hiddenTracks?: Set<string>, trackRank?: Record<string, number>) {
   ctx.save(); ctx.fillStyle = '#000'; ctx.fillRect(0,0,w,h); ctx.restore()
-  const ordered = clips.filter(c => t >= c.start && t < c.end && !(hiddenTracks?.has(c.trackId || c.track))).sort((a,b)=> (a.track==='V2'?2:1)-(b.track==='V2'?2:1))
+  const rankOf = (c:any) => trackRank?.[c.trackId || c.track] ?? (c.track === 'V2' ? 2 : 1)
+  const ordered = clips.filter(c => t >= c.start && t < c.end && !(hiddenTracks?.has(c.trackId || c.track))).sort((a,b)=> rankOf(a)-rankOf(b))
   for (const c of ordered) {
     const local = (t - c.start)
     if (c.type === 'video') {
