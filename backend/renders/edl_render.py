@@ -543,19 +543,23 @@ def _visual_chain(clip: PreparedClip, label: str, canvas_w: int, canvas_h: int, 
     filters.extend(_color_filters(clip.filter_name, clip.filter_intensity))
     filters.extend(_adjustment_filter(clip))
 
+    # Rotate BEFORE any keyframed scale: a per-frame size change downstream
+    # of rotate makes FFmpeg abort ("Frame size changed without filter graph
+    # reinitialization"). A constant 0-degree rotation is skipped entirely
+    # (keyframe snapshots always carry a rotation value, usually 0).
+    rotation_points = _keyframe_points_absolute(clip, 'rotation')
+    rotation_is_noop = abs(clip.rotation) < 0.001 and all(abs(v) < 0.001 for _, v in rotation_points)
+    if not rotation_is_noop:
+        rotation_expr = _interp_expression(rotation_points, clip.rotation) if rotation_points else None
+        angle = f"({rotation_expr})*PI/180" if rotation_expr is not None else f"{_fmt(clip.rotation)}*PI/180"
+        filters.append(f"rotate=angle='{angle}':ow=iw:oh=ih:c=black@0.0")
+
     scale_points = _keyframe_points_absolute(clip, 'scale')
-    if scale_points:
+    if scale_points and not all(abs(v - clip.scale) < 0.0001 for _, v in scale_points):
         expr = _interp_expression(scale_points, clip.scale)
         filters.append(f"scale=w='trunc(iw*({expr})/2)*2':h='trunc(ih*({expr})/2)*2':flags=lanczos:eval=frame")
     elif abs(clip.scale - 1.0) > 0.0001:
         filters.append(f"scale=w='trunc(iw*{_fmt(clip.scale)}/2)*2':h='trunc(ih*{_fmt(clip.scale)}/2)*2':flags=lanczos")
-
-    rotation_points = _keyframe_points_absolute(clip, 'rotation')
-    rotation_expr = _interp_expression(rotation_points, clip.rotation) if rotation_points else None
-    rotation_now = _value_at(rotation_points, clip.rotation, clip.start)
-    if rotation_expr is not None or abs(rotation_now) > 0.0001:
-        angle = f"({rotation_expr})*PI/180" if rotation_expr is not None else f"{_fmt(clip.rotation)}*PI/180"
-        filters.append(f"rotate=angle='{angle}':ow=iw:oh=ih:c=black@0.0")
 
     filters.append('format=rgba')
     opacity_points = _keyframe_points_absolute(clip, 'opacity')
