@@ -1,6 +1,6 @@
-﻿# AI Video Editor
+﻿# VisionCut AI
 
-AI-powered video editor web app (v1 = editor only). Upload a video file or import one from a YouTube link, auto-cut into short vertical clips (transcription + moment scoring + captions + silence removal + face-tracked 9:16 reframe), then edit on a multi-track timeline and export/publish.
+VisionCut AI is an AI-powered video editor web app (v1 = editor only). Upload a video file or import one from a YouTube link, auto-cut into short vertical clips (transcription + moment scoring + captions + silence removal + face-tracked 9:16 reframe), then edit on a multi-track timeline and export/publish.
 
 ## Stack
 - Frontend: React + TypeScript + Vite (Zustand)

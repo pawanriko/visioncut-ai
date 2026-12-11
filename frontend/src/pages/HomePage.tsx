@@ -60,7 +60,7 @@ export default function HomePage() {
     <div className="app">
       <div className="topbar">
         <div className="topbar-left">
-          <div style={{fontWeight:600, fontSize:14}}>AI Video Editor</div>
+          <div style={{fontWeight:600, fontSize:14}}>VisionCut AI</div>
         </div>
         <div className="topbar-right">
           <button className="btn btn-ghost" onClick={()=>nav('/renders')}>Render jobs</button>

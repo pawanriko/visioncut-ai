@@ -24,7 +24,7 @@ export default function AuthPage() {
   return (
     <div className="auth-page">
       <form className="auth-card" onSubmit={submit}>
-        <h1 className="auth-title">AI Video Editor</h1>
+        <h1 className="auth-title">VisionCut AI</h1>
         <div className="field">
           <label>Username</label>
           <input value={username} onChange={e => setUsername(e.target.value)} autoComplete="username" />
