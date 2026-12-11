@@ -84,7 +84,7 @@ export default function AutoCutPage() {
               </select>
             </div>
             <div className="field" style={{flex:1, minWidth:260}}>
-              <label>Source video (uploaded or own-YouTube imported)</label>
+              <label>Source video (uploaded or imported by link)</label>
               <select value={assetId} onChange={e=>setAssetId(e.target.value)}>
                 <option value="">Select a video asset</option>
                 {assets.map(a=><option key={a.id} value={a.id}>{a.name} ({Math.round(a.duration_seconds||0)}s)</option>)}

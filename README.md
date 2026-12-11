@@ -1,6 +1,6 @@
 ﻿# AI Video Editor
 
-AI-powered video editor web app (v1 = editor only). Upload or import your own YouTube video, auto-cut into short vertical clips (transcription + moment scoring + captions + silence removal + face-tracked 9:16 reframe), then edit on a multi-track timeline and export/publish.
+AI-powered video editor web app (v1 = editor only). Upload a video file or import one from a YouTube link, auto-cut into short vertical clips (transcription + moment scoring + captions + silence removal + face-tracked 9:16 reframe), then edit on a multi-track timeline and export/publish.
 
 ## Stack
 - Frontend: React + TypeScript + Vite (Zustand)
@@ -53,7 +53,7 @@ npm run build
 ```
 
 ## Notes / safety
-- YouTube "import by link" is allowed only for the user's own video: YouTube OAuth must be connected and the video must be verified as belonging to that connected channel.
+- YouTube "import by link" downloads an accessible video via yt-dlp with no connected-account or channel check; invalid, private, deleted, or unavailable videos return a plain import error. YouTube OAuth is only required to publish to your own channel.
 - AI-edited YouTube uploads set `containsSyntheticMedia`.
 - No mass publishing of near-identical template videos.
 - Long server renders are paid-gated (entitlement/credits). No payment gateway in v1. Failed or canceled renders refund their credit exactly once.

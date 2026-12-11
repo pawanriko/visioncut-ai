@@ -82,10 +82,10 @@ export default function HomePage() {
 
         <div className="card" style={{padding:16, marginBottom:24}}>
           <div className="section-title">Import</div>
-          <div className="muted" style={{marginBottom:12, fontSize:12}}>Upload a video file in the editor, or paste a link to your own YouTube video (ownership verified via your connected channel).</div>
+          <div className="muted" style={{marginBottom:12, fontSize:12}}>Upload a video file in the editor, or paste a YouTube link to import it.</div>
           <div className="row">
-            <input value={importUrl} onChange={e=>setImportUrl(e.target.value)} placeholder="Paste your own YouTube video link" style={{flex:1}} />
-            <button className="btn btn-secondary" onClick={importYoutube} disabled={busy==='yt' || !importUrl.trim()}>{busy==='yt'?'Importing…':'Import own YouTube link'}</button>
+            <input value={importUrl} onChange={e=>setImportUrl(e.target.value)} placeholder="Paste a YouTube video link" style={{flex:1}} />
+            <button className="btn btn-secondary" onClick={importYoutube} disabled={busy==='yt' || !importUrl.trim()}>{busy==='yt'?'Importing…':'Import YouTube link'}</button>
           </div>
         </div>
 

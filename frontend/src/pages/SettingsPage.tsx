@@ -188,7 +188,7 @@ export default function SettingsPage() {
             <div>
               <div style={{fontWeight:600}}>YouTube</div>
               <div className="muted" style={{fontSize:12}}>
-                {yt.connected ? `Connected${yt.channel ? `: ${yt.channel.title}` : ''}` : (yt.configured ? 'Not connected. Connect to upload and to verify own-video imports.' : 'Server OAuth not configured (set YOUTUBE_CLIENT_ID/SECRET in env).')}
+                {yt.connected ? `Connected${yt.channel ? `: ${yt.channel.title}` : ''}` : (yt.configured ? 'Not connected. Connect to publish videos to your channel.' : 'Server OAuth not configured (set YOUTUBE_CLIENT_ID/SECRET in env).')}
               </div>
             </div>
             <button className="btn btn-secondary" onClick={connectYoutube} disabled={!yt.configured}>{yt.connected ? 'Reconnect' : 'Connect YouTube'}</button>
