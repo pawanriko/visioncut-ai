@@ -28,6 +28,23 @@ export default function HomePage() {
     } catch(e:any){ setErr(e.message) } finally { setBusy('') }
   }
 
+  async function duplicateProject(project: Project) {
+    setBusy(`dup-${project.id}`); setErr('')
+    try {
+      const data = await api<{ project: Project }>(`/api/projects/${project.id}/duplicate/`, { method: 'POST' })
+      setProjects((current) => [data.project, ...current])
+    } catch (e: any) { setErr(e.data?.error || e.message) } finally { setBusy('') }
+  }
+
+  async function deleteProject(project: Project) {
+    if (!window.confirm(`Delete "${project.name}"? This removes the project and its timeline. Uploaded media files are kept in storage.`)) return
+    setBusy(`del-${project.id}`); setErr('')
+    try {
+      await api(`/api/projects/${project.id}/`, { method: 'DELETE' })
+      setProjects((current) => current.filter((p) => p.id !== project.id))
+    } catch (e: any) { setErr(e.data?.error || e.message) } finally { setBusy('') }
+  }
+
   async function importYoutube() {
     if (!importUrl.trim()) return
     setBusy('yt'); setErr('')
@@ -79,6 +96,14 @@ export default function HomePage() {
               <div className="card-body">
                 <div className="card-title">{p.name}</div>
                 <div className="card-meta">Edited {new Date(p.updated_at).toLocaleString()} · {Math.round(p.duration_seconds||0)}s</div>
+                <div className="row" style={{gap:8, marginTop:10}} onClick={(e) => e.stopPropagation()}>
+                  <button className="btn btn-secondary" onClick={() => duplicateProject(p)} disabled={busy === `dup-${p.id}` || busy === `del-${p.id}`}>
+                    {busy === `dup-${p.id}` ? 'Duplicating...' : 'Duplicate'}
+                  </button>
+                  <button className="btn btn-ghost" onClick={() => deleteProject(p)} disabled={busy === `dup-${p.id}` || busy === `del-${p.id}`}>
+                    {busy === `del-${p.id}` ? 'Deleting...' : 'Delete'}
+                  </button>
+                </div>
               </div>
             </div>
           ))}
