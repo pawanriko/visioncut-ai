@@ -1,62 +1,108 @@
-﻿# VisionCut AI
+# VisionCut AI
 
-VisionCut AI is an AI-powered video editor web app (v1 = editor only). Upload a video file or import one from a YouTube link, auto-cut into short vertical clips (transcription + moment scoring + captions + silence removal + face-tracked 9:16 reframe), then edit on a multi-track timeline and export/publish.
+VisionCut AI is an AI-powered video editor web app — v1 is an editor only (no video generation). Upload a video file or import one from a YouTube link, auto-cut it into short vertical clips, refine the result on a multi-track timeline, then export or publish. AI features run on your own API key (BYOK), so the tool itself carries no AI cost.
+
+## Features
+
+- **Import** — direct file upload, or paste a YouTube link and the video is downloaded with yt-dlp. No connected YouTube account is needed for import; invalid, private, deleted, or unavailable videos return a plain error. YouTube OAuth is only required to publish to your own channel.
+- **Auto Cut** — transcription, moment scoring, burned captions, silence removal, and 9:16 reframe produce ranked short-clip candidates with titles/hashtags. Candidates open on the same timeline, fully editable. Auto Cut is BYOK-gated: without your API key it returns a clear "add your key" error instead of running. Scoring picks the strongest moments it can find — it cannot guarantee a clip goes viral.
+- **Timeline editor** — multi-track EDL (video, overlays/text, audio) with autosave and version-conflict protection, trim/split/speed, text, transitions, filters, stickers, and image upload.
+- **Templates** — 10 built-in template definitions (talking head, podcast, tutorial, vlog, promo, motivational, news, gaming, fitness, minimal) covering caption style, filter, transition, and motion.
+- **Voiceover** — generate a voiceover clip with your own ElevenLabs or OpenAI-compatible BYOK key.
+- **Export (shorts)** — in-browser export for clips up to ~2 minutes using WebCodecs + mp4-muxer, with a MediaRecorder fallback. No watermark. Browser exports can be saved as project assets for later publishing.
+- **Server render (long videos)** — an FFmpeg worker renders the full multi-track EDL and registers the output as a publishable asset. Long renders are paid-gated by entitlement/credits (no payment gateway in v1): without entitlement no job is created, and failed or canceled renders refund their credit exactly once.
+- **Publish** — upload to your YouTube channel as a background job: resumable upload with backoff, private by default with scheduled `publishAt`, `containsSyntheticMedia` set for AI-edited content, capped at 3 uploads/day. No mass publishing of near-identical template videos.
+- **BYOK keys** — OpenRouter, Gemini, OpenAI, a custom provider (any compatible API), and ElevenLabs. Keys are entered in Settings → AI Keys, stored encrypted, and only ever shown masked. There is no owner-level AI key.
 
 ## Stack
+
 - Frontend: React + TypeScript + Vite (Zustand)
 - Backend: Django + DRF, session auth + CSRF
-- DB: Neon Postgres (`DATABASE_URL`) / sqlite fallback for local dev
+- DB: Neon Postgres via `DATABASE_URL`, sqlite fallback for local dev
 - Queue: Celery + Redis
-- Storage: Cloudflare R2 (S3-compatible, free egress)
-- Rendering: browser WebCodecs + mp4-muxer for shorts (<=2 min) with a MediaRecorder fallback; native FFmpeg worker renders the full multi-track EDL for long renders (paid gate) and registers the output as a publishable project asset
+- Storage: Cloudflare R2 (S3-compatible, free egress); local-disk fallback for dev
+- Rendering: browser WebCodecs + mp4-muxer for shorts; native FFmpeg worker for long renders
 
 ## Setup
 
 ### Backend
+
 ```bash
 cd backend
 python -m venv .venv
 # Windows: .venv\Scripts\activate
+# macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-cp ../.env.example ../.env   # fill infra keys (never commit secrets)
+cp ../.env.example ../.env   # fill in infra keys (never commit secrets)
 python manage.py migrate
 python manage.py runserver
 ```
 
 ### Frontend
+
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
-Frontend dev server proxies `/api` to `http://localhost:8000`.
 
-### Worker (for Auto Cut / server renders)
+The frontend dev server proxies `/api` to `http://localhost:8000`.
+
+### Worker (Auto Cut / server renders / publishing jobs)
+
 ```bash
 cd backend
 celery -A config worker -l info --concurrency=1
 ```
 
+Auto Cut and server rendering also need `ffmpeg` (and `ffprobe`) on the worker machine; YouTube link import uses yt-dlp (installed from `requirements.txt`).
+
 ## Environment variables
-See `.env.example`. Infrastructure keys are env-only. End-user AI keys are entered in Settings -> AI Keys and stored encrypted in DB (never env vars).
+
+See `.env.example` — every key is listed with an empty value. Infrastructure keys (Django secret, database, Redis, R2, YouTube OAuth client) are env-only. End-user AI keys are never env vars: they are entered in Settings → AI Keys and stored encrypted in the database.
+
+With `DEBUG=0` the backend refuses to start on the default `DJANGO_SECRET_KEY`, because BYOK keys are encrypted with a secret derived from it. Set a real secret in production.
+
+## Deploy (Render)
+
+`render.yaml` defines two services: a web service (gunicorn; build runs `collectstatic` + `migrate`, static files served by WhiteNoise) and a Celery worker. Create the Blueprint from this repo and fill in the `sync: false` env vars (database, Redis, R2, YouTube OAuth, secrets) in the Render dashboard.
 
 ## Tests
+
 ```bash
 cd backend
 python manage.py test
 ```
 
-Frontend:
 ```bash
 cd frontend
 npm run build
 ```
 
+## Status
+
+Implemented and unit-tested: auth, BYOK key storage/masking and gates, paid-render gate with refund, EDL autosave/conflict handling, YouTube link import (including import without a connected account), YouTube upload request building, voiceover endpoint gating, browser export path, and the 10 template definitions.
+
+End-to-end verification still pending (needs real keys, footage, and channel):
+
+- Auto Cut on a real 10+ minute video with a live BYOK key
+- Browser short export verified as a playable 1080p MP4 on a real clip
+- YouTube upload to a real channel (OAuth consent + publish)
+- Server FFmpeg render end to end (job → worker → storage → download)
+
+Known gaps / Phase 2 roadmap:
+
+- Instagram Reels publishing (UI placeholder only today)
+- B-roll search (Pexels/Pixabay)
+- Templates 10 → 20, plus built-in sticker/music assets
+- Fonts: the picker and templates name Google Fonts families, but font files are not self-hosted yet, so text currently falls back to system fonts
+
 ## Notes / safety
-- YouTube "import by link" downloads an accessible video via yt-dlp with no connected-account or channel check; invalid, private, deleted, or unavailable videos return a plain import error. YouTube OAuth is only required to publish to your own channel.
+
+- YouTube "import by link" downloads an accessible video via yt-dlp with no connected-account or channel check; only import videos you have the right to use. YouTube OAuth is only required to publish to your own channel.
 - AI-edited YouTube uploads set `containsSyntheticMedia`.
-- No mass publishing of near-identical template videos.
-- Long server renders are paid-gated (entitlement/credits). No payment gateway in v1. Failed or canceled renders refund their credit exactly once.
-- Browser exports can be saved as project assets (Export page) so they can be published later; server renders are saved as assets automatically.
-- Voiceover generation uses the user's own ElevenLabs/OpenAI-compatible BYOK key from Settings — there is no owner-level AI key.
 - No watermark on exports.
+
+---
+
+Built by Pawan Kumar.
