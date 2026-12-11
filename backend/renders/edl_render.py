@@ -546,7 +546,7 @@ def _visual_chain(clip: PreparedClip, label: str, canvas_w: int, canvas_h: int, 
     scale_points = _keyframe_points_absolute(clip, 'scale')
     if scale_points:
         expr = _interp_expression(scale_points, clip.scale)
-        filters.append(f"scale=w='trunc(iw*({expr})/2)*2':h='trunc(ih*({expr})/2)*2':flags=lanczos")
+        filters.append(f"scale=w='trunc(iw*({expr})/2)*2':h='trunc(ih*({expr})/2)*2':flags=lanczos:eval=frame")
     elif abs(clip.scale - 1.0) > 0.0001:
         filters.append(f"scale=w='trunc(iw*{_fmt(clip.scale)}/2)*2':h='trunc(ih*{_fmt(clip.scale)}/2)*2':flags=lanczos")
 
