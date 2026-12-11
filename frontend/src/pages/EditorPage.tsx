@@ -3,7 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom'
 import { useEditorStore } from '../editor/store'
 import { formatTimecode } from '../lib/time'
 import type { Clip } from '../editor/types'
-import { uid, normalizeClip } from '../editor/utils'
+import { uid, normalizeClip, cloneEdl } from '../editor/utils'
 import { api, apiUrl } from '../api/client'
 import { TEMPLATES } from '../assets/templates'
 import { drawClipToCanvas } from '../editor/render'
@@ -40,6 +40,9 @@ export default function EditorPage() {
   const mediaCache = useRef<Map<string, HTMLVideoElement | HTMLImageElement>>(new Map())
   const waveformCache = useRef<Map<string, number[]>>(new Map())
   const thumbCache = useRef<Map<string, string>>(new Map())
+  const [snapOn, setSnapOn] = useState(true)
+  const [shuttle, setShuttle] = useState(0)
+  const [showShortcuts, setShowShortcuts] = useState(false)
   const [thumbTick, setThumbTick] = useState(0)
   const [, setWaveTick] = useState(0)
 
@@ -72,6 +75,12 @@ export default function EditorPage() {
       if (e.key.toLowerCase() === 'd' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); duplicateSelected() }
       if (e.key === 'ArrowLeft') { e.preventDefault(); setPlayhead(useEditorStore.getState().playhead - 1/30) }
       if (e.key === 'ArrowRight') { e.preventDefault(); setPlayhead(useEditorStore.getState().playhead + 1/30) }
+      if (e.key.toLowerCase() === 'j') { setShuttle(-2); setPlaying(true) }
+      if (e.key.toLowerCase() === 'k') { setShuttle(0); setPlaying(false) }
+      if (e.key.toLowerCase() === 'l') { setShuttle(2); setPlaying(true) }
+      if (e.key.toLowerCase() === 'm') { addMarkerAtPlayhead() }
+      if (e.key.toLowerCase() === 'i') { trimSelectedToPlayhead('in') }
+      if (e.key.toLowerCase() === 'o') { trimSelectedToPlayhead('out') }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -84,15 +93,17 @@ export default function EditorPage() {
     const tick = (now: number) => {
       const dt = (now - last) / 1000
       last = now
-      const next = useEditorStore.getState().playhead + dt
+      const rate = shuttle || 1
+      const next = useEditorStore.getState().playhead + dt * rate
       const dur = useEditorStore.getState().edl.duration_seconds || 0
-      if (dur > 0 && next >= dur) { setPlayhead(dur); setPlaying(false); return }
-      setPlayhead(next)
+      if (rate < 0 && next <= 0) { setPlayhead(0); setPlaying(false); setShuttle(0); return }
+      if (dur > 0 && next >= dur) { setPlayhead(dur); setPlaying(false); setShuttle(0); return }
+      setPlayhead(Math.max(0, next))
       raf = requestAnimationFrame(tick)
     }
     raf = requestAnimationFrame(tick)
     return () => cancelAnimationFrame(raf)
-  }, [playing, setPlayhead, setPlaying])
+  }, [playing, shuttle, setPlayhead, setPlaying])
 
   useEffect(() => {
     const clips = edl.tracks.flatMap(t => t.clips)
@@ -210,24 +221,32 @@ export default function EditorPage() {
       const edlNow = useEditorStore.getState().edl
       const clip = edlNow.tracks.flatMap(t=>t.clips).find(c=>c.id===drag.clipId)
       if (!clip) return
+      const snapToTargets = (val: number) => {
+        if (!snapOn) return snap(val)
+        const targets = [useEditorStore.getState().playhead]
+        for (const t of edlNow.tracks) for (const c of t.clips) { if (c.id !== clip.id) { targets.push(c.start, c.end) } }
+        let best = snap(val)
+        for (const tg of targets) { if (Math.abs(tg - val) <= 0.2) { best = Math.round(tg * 100) / 100; break } }
+        return best
+      }
       if (drag.mode === 'move') {
-        const newStart = Math.max(0, snap(drag.origStart + dt))
+        const newStart = Math.max(0, snapToTargets(drag.origStart + dt))
         const dur = drag.origEnd - drag.origStart
         updateClip(drag.clipId, { start: newStart, end: newStart + dur })
       } else if (drag.mode === 'trimStart') {
-        const newStart = Math.min(drag.origEnd - 0.2, Math.max(0, snap(drag.origStart + dt)))
+        const newStart = Math.min(drag.origEnd - 0.2, Math.max(0, snapToTargets(drag.origStart + dt)))
         const delta = newStart - drag.origStart
         const speed = clip.speed || 1
         updateClip(drag.clipId, { start: newStart, sourceStart: Math.max(0, drag.origSourceStart + delta * speed) })
       } else if (drag.mode === 'trimEnd') {
-        const newEnd = Math.max(drag.origStart + 0.2, snap(drag.origEnd + dt))
+        const newEnd = Math.max(drag.origStart + 0.2, snapToTargets(drag.origEnd + dt))
         updateClip(drag.clipId, { end: newEnd })
       }
     }
     function up() { setDrag(null) }
     if (drag) { window.addEventListener('mousemove', move); window.addEventListener('mouseup', up) }
     return () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up) }
-  }, [drag, zoom, updateClip])
+  }, [drag, zoom, updateClip, snapOn])
 
   function snap(t:number) { return Math.round(t*10)/10 }
 
@@ -287,6 +306,50 @@ export default function EditorPage() {
     const start = edl.duration_seconds || 0
     const dur = kind === 'image' ? 5 : Math.max(1, asset.duration_seconds || 5)
     addClip(tId, normalizeClip({ id: uid('clip'), type: kind, track: tId, name: asset.name, start, end: start + dur, sourceStart: 0, sourceEnd: dur, assetId: asset.id, storageKey: asset.storage_key, src: asset.url, x:0,y:0,scale:1,opacity:1,rotation:0,speed:1,volume:1 }, tId))
+  }
+
+  function addMarkerAtPlayhead() {
+    const st = useEditorStore.getState()
+    const t = Math.round(st.playhead * 100) / 100
+    const markers = [...(st.edl.markers || []), { id: uid('mk'), t, color: '#22c55e', label: `Marker ${(st.edl.markers || []).length + 1}` }].sort((a, b) => a.t - b.t)
+    st.applyEdl({ ...st.edl, markers })
+  }
+
+  function removeMarker(id: string) {
+    const st = useEditorStore.getState()
+    st.applyEdl({ ...st.edl, markers: (st.edl.markers || []).filter(m => m.id !== id) })
+  }
+
+  function trimSelectedToPlayhead(which: 'in' | 'out') {
+    const st = useEditorStore.getState()
+    const clip = st.edl.tracks.flatMap(t => t.clips).find(c => c.id === st.selectedClipId)
+    if (!clip) return
+    const ph = st.playhead
+    if (which === 'in' && ph > clip.start + 0.1 && ph < clip.end - 0.2) {
+      const speed = clip.speed || 1
+      updateClip(clip.id, { start: Math.round(ph * 10) / 10, sourceStart: Math.max(0, (clip.sourceStart || 0) + (ph - clip.start) * speed) })
+    } else if (which === 'out' && ph > clip.start + 0.2 && ph < clip.end - 0.05) {
+      updateClip(clip.id, { end: Math.round(ph * 10) / 10 })
+    }
+  }
+
+  function rippleDeleteSelected() {
+    const st = useEditorStore.getState()
+    const selId = st.selectedClipId
+    if (!selId) return
+    const next = cloneEdl(st.edl)
+    for (const t of next.tracks) {
+      const idx = t.clips.findIndex(c => c.id === selId)
+      if (idx < 0) continue
+      const [removed] = t.clips.splice(idx, 1)
+      const dur = removed.end - removed.start
+      for (const c of t.clips) {
+        if (c.start >= removed.end - 0.001) { c.start = Math.max(0, c.start - dur); c.end = Math.max(c.start + 0.1, c.end - dur) }
+      }
+      break
+    }
+    selectClip(null)
+    applyEdl(next)
   }
 
   function addKeyframe() {
@@ -367,7 +430,7 @@ export default function EditorPage() {
                 </div>
               </div>
               <div className="preview-controls">
-                <button className="btn btn-ghost" onClick={()=>setPlaying(!playing)}>{playing?'Pause':'Play'}</button>
+                <button className="btn btn-ghost" onClick={()=>{ setShuttle(0); setPlaying(!playing) }}>{playing?'Pause':'Play'}</button>
                 <input className="seek" type="range" min={0} max={Math.max(edl.duration_seconds, 1)} step={0.01} value={playhead} onChange={e=>setPlayhead(Number(e.target.value))} />
                 <span className="timecode">{formatTimecode(playhead)} / {formatTimecode(edl.duration_seconds || 0)}</span>
                 <select value={edl.aspect_ratio} onChange={e=>{
@@ -410,15 +473,32 @@ export default function EditorPage() {
             <button className="btn btn-ghost" onClick={()=>setZoom(zoom-10)}>-</button>
             <span className="muted" style={{fontSize:12}}>{zoom}px/s</span>
             <button className="btn btn-ghost" onClick={()=>setZoom(zoom+10)}>+</button>
-            <button className="btn btn-ghost" onClick={splitAtPlayhead}>Split</button>
-            <button className="btn btn-ghost" onClick={duplicateSelected}>Duplicate</button>
-            <button className="btn btn-ghost" onClick={deleteSelected}>Delete</button>
+            <button className="btn btn-ghost" onClick={splitAtPlayhead} title="Split selected clip at playhead (S)">Split</button>
+            <button className="btn btn-ghost" onClick={duplicateSelected} title="Duplicate selected clip (Ctrl+D)">Duplicate</button>
+            <button className="btn btn-ghost" onClick={deleteSelected} title="Delete selected clip">Delete</button>
+            <button className="btn btn-ghost" onClick={rippleDeleteSelected} title="Delete selected clip and close the gap on its track">Ripple del</button>
+            <button className="btn btn-ghost" onClick={addMarkerAtPlayhead} title="Add marker at playhead (M)">◆ Marker</button>
+            <button className={`btn btn-ghost${snapOn ? ' toggle-on' : ''}`} onClick={()=>setSnapOn(!snapOn)} title="Snap clip drags/trims to playhead and clip edges">Snap</button>
+            <button className="btn btn-ghost" onClick={()=>setShowShortcuts(true)} title="Keyboard shortcuts">?</button>
           </div>
+          {(edl.markers || []).length > 0 && (
+            <div className="markers-row">
+              {(edl.markers || []).map(m => (
+                <span key={m.id} className="marker-chip" onClick={()=>setPlayhead(m.t)} title={m.label}>
+                  <span style={{color:m.color}}>◆</span> {formatTimecode(m.t)} {m.label}
+                  <button className="marker-x" onClick={e=>{e.stopPropagation(); removeMarker(m.id)}} title="Remove marker">×</button>
+                </span>
+              ))}
+            </div>
+          )}
           <div className="timeline-body" onClick={onTimelineClick}>
             <div className="playhead-line" style={{left: 140 + playhead * zoom}} />
             <div className="ruler" style={{width: Math.max(800, (edl.duration_seconds+30)*zoom)}}>
               {Array.from({length: Math.ceil((edl.duration_seconds+30)/5)+1}, (_,i)=>i*5).map(sec => (
                 <div key={sec} style={{position:'absolute',left:sec*zoom,top:0,bottom:0,borderLeft:'1px solid #2a2a2a',paddingLeft:4,fontSize:10,color:'#6b6b6b'}}>{sec}s</div>
+              ))}
+              {(edl.markers || []).map(m => (
+                <button key={m.id} className="marker-pin" style={{left: m.t * zoom, color: m.color}} title={`${m.label} · ${formatTimecode(m.t)}`} onClick={e=>{e.stopPropagation(); setPlayhead(m.t)}}>◆</button>
               ))}
             </div>
             {edl.tracks.map(track => (
@@ -452,6 +532,21 @@ export default function EditorPage() {
           </div>
         </div>
       </div>
+      {showShortcuts && (
+        <div className="modal-backdrop" onClick={()=>setShowShortcuts(false)}>
+          <div className="modal" onClick={e=>e.stopPropagation()}>
+            <div className="modal-header">Keyboard shortcuts</div>
+            <div className="modal-body">
+              <div className="stack" style={{gap:8, fontSize:13}}>
+                {[['Space','Play / pause'],['J / K / L','Shuttle reverse / stop / forward'],['← / →','Step one frame'],['S','Split at playhead'],['Ctrl+D','Duplicate selected'],['Delete','Delete selected clip'],['Ctrl+Z / Ctrl+Shift+Z','Undo / redo'],['M','Add marker at playhead'],['I / O','Trim selected clip in/out at playhead']].map(([k,v])=>(
+                  <div key={k} className="row" style={{justifyContent:'space-between'}}><span className="mono">{k}</span><span className="muted">{v}</span></div>
+                ))}
+              </div>
+            </div>
+            <div className="modal-footer"><button className="btn btn-primary" onClick={()=>setShowShortcuts(false)}>Close</button></div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

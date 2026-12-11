@@ -87,6 +87,17 @@ a { color: var(--text); text-decoration: none; }
 .prop label { color: var(--text-muted); }
 .prop input { width: 72px; height: 28px; padding: 0 8px; }
 
+/* Timeline pro tools (markers / snap / shortcuts) */
+.btn.toggle-on { border-color: var(--accent); color: var(--accent); }
+.markers-row { display: flex; gap: 8px; align-items: center; padding: 6px 12px; border-bottom: 1px solid var(--border); background: var(--panel); overflow-x: auto; scrollbar-width: none; }
+.markers-row::-webkit-scrollbar { display: none; }
+.marker-chip { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border: 1px solid var(--border-strong); border-radius: 999px; font-size: 11px; color: var(--text-secondary); cursor: pointer; white-space: nowrap; }
+.marker-chip:hover { background: var(--panel-raised); color: var(--text); }
+.marker-x { color: var(--text-muted); font-size: 13px; line-height: 1; padding: 0 2px; }
+.marker-x:hover { color: var(--danger); }
+.marker-pin { position: absolute; top: 1px; font-size: 11px; line-height: 1; padding: 0; margin-left: -5px; z-index: 4; }
+.marker-pin:hover { transform: scale(1.25); }
+
 /* Timeline */
 .timeline { height: 260px; min-height: 180px; max-height: 400px; background: var(--timeline-bg); border-top: 1px solid var(--border); display: flex; flex-direction: column; }
 .timeline-toolbar { height: 36px; min-height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid var(--border); background: var(--panel); color: var(--text-secondary); }

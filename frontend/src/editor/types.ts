@@ -77,6 +77,8 @@ export type EditorState = {
   duration_seconds: number
   /** Canvas fill behind fitted media: 'black' or 'blur' (blurred cover fill). */
   backgroundMode?: string
+  /** Timeline markers (seconds), shown as pins on the ruler. */
+  markers?: { id: string; t: number; color: string; label: string }[]
   tracks: Track[]
   assets: ProjectAsset[]
 }
