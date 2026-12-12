@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" role="img" aria-label="VisionCut AI animated banner">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0B1026"/>
+      <stop offset="0.6" stop-color="#1B0B3D"/>
+      <stop offset="1" stop-color="#2A1065"/>
+    </linearGradient>
+    <linearGradient id="playGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8B5CF6"/>
+      <stop offset="1" stop-color="#EC4899"/>
+    </linearGradient>
+    <clipPath id="filmClip">
+      <rect x="58" y="28" width="92" height="264" rx="14"/>
+    </clipPath>
+  </defs>
+  <rect width="1200" height="320" fill="url(#bg)"/>
+  <circle cx="1080" cy="52" r="90" fill="#7C3AED" opacity="0.20">
+    <animate attributeName="cx" values="1080;1020;1080" dur="9s" repeatCount="indefinite"/>
+  </circle>
+  <circle cx="520" cy="300" r="120" fill="#EC4899" opacity="0.12">
+    <animate attributeName="cy" values="300;262;300" dur="8s" repeatCount="indefinite"/>
+  </circle>
+
+  <!-- scrolling film strip -->
+  <g clip-path="url(#filmClip)">
+    <g>
+      <animateTransform attributeName="transform" type="translate" values="0 -64;0 0" dur="3.2s" repeatCount="indefinite"/>
+      <rect x="66" y="-56" width="76" height="52" rx="8" fill="#7C3AED"/>
+      <path d="M96 -38 L96 -22 L110 -30 Z" fill="#FFFFFF"/>
+      <rect x="66" y="8" width="76" height="52" rx="8" fill="#EC4899"/>
+      <path d="M96 26 L96 42 L110 34 Z" fill="#FFFFFF"/>
+      <rect x="66" y="72" width="76" height="52" rx="8" fill="#38BDF8"/>
+      <path d="M96 90 L96 106 L110 98 Z" fill="#FFFFFF"/>
+      <rect x="66" y="136" width="76" height="52" rx="8" fill="#F59E0B"/>
+      <path d="M96 154 L96 170 L110 162 Z" fill="#FFFFFF"/>
+      <rect x="66" y="200" width="76" height="52" rx="8" fill="#22C05A"/>
+      <path d="M96 218 L96 234 L110 226 Z" fill="#FFFFFF"/>
+      <rect x="66" y="264" width="76" height="52" rx="8" fill="#7C3AED"/>
+      <path d="M96 282 L96 298 L110 290 Z" fill="#FFFFFF"/>
+      <rect x="66" y="328" width="76" height="52" rx="8" fill="#EC4899"/>
+      <path d="M96 346 L96 362 L110 354 Z" fill="#FFFFFF"/>
+    </g>
+  </g>
+  <rect x="58" y="28" width="92" height="264" rx="14" fill="none" stroke="#64748B" stroke-width="3"/>
+
+  <!-- pulsing play button -->
+  <g transform="translate(292,150)">
+    <animateTransform attributeName="transform" type="scale" values="1;1.09;1" dur="2.4s" repeatCount="indefinite"/>
+    <circle r="56" fill="url(#playGrad)" stroke="#FFFFFF" stroke-width="4"/>
+    <path d="M-13 -22 L27 0 L-13 22 Z" fill="#FFFFFF"/>
+  </g>
+
+  <text x="392" y="138" font-family="Arial Black, Arial, sans-serif" font-size="80" font-weight="900" fill="#FFFFFF">VisionCut AI</text>
+  <text x="398" y="184" font-family="Arial, sans-serif" font-size="28" font-weight="700" fill="#C4B5FD">AI video editor in your browser</text>
+
+  <!-- timeline with travelling playhead -->
+  <rect x="220" y="228" width="940" height="15" rx="7" fill="#1E293B"/>
+  <rect x="220" y="228" width="340" height="15" rx="7" fill="#8B5CF6"/>
+  <rect x="580" y="228" width="180" height="15" rx="7" fill="#EC4899"/>
+  <rect x="220" y="254" width="940" height="15" rx="7" fill="#1E293B"/>
+  <rect x="300" y="254" width="420" height="15" rx="7" fill="#38BDF8"/>
+  <rect x="760" y="254" width="240" height="15" rx="7" fill="#F59E0B"/>
+  <rect x="220" y="280" width="940" height="15" rx="7" fill="#1E293B"/>
+  <rect x="220" y="280" width="620" height="15" rx="7" fill="#22C05A"/>
+  <rect x="870" y="280" width="150" height="15" rx="7" fill="#8B5CF6"/>
+  <rect x="220" y="222" width="5" height="82" rx="2" fill="#FFD60A">
+    <animate attributeName="x" values="220;1155" dur="7s" repeatCount="indefinite"/>
+  </rect>
+</svg>
