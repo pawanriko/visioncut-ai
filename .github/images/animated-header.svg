@@ -45,9 +45,11 @@
 
   <!-- pulsing play button -->
   <g transform="translate(292,150)">
-    <animateTransform attributeName="transform" type="scale" values="1;1.09;1" dur="2.4s" repeatCount="indefinite"/>
-    <circle r="56" fill="url(#playGrad)" stroke="#FFFFFF" stroke-width="4"/>
-    <path d="M-13 -22 L27 0 L-13 22 Z" fill="#FFFFFF"/>
+    <g>
+      <animateTransform attributeName="transform" type="scale" values="1;1.09;1" dur="2.4s" repeatCount="indefinite"/>
+      <circle r="56" fill="url(#playGrad)" stroke="#FFFFFF" stroke-width="4"/>
+      <path d="M-13 -22 L27 0 L-13 22 Z" fill="#FFFFFF"/>
+    </g>
   </g>
 
   <text x="392" y="138" font-family="Arial Black, Arial, sans-serif" font-size="80" font-weight="900" fill="#FFFFFF">VisionCut AI</text>
