@@ -65,25 +65,12 @@ VisionCut AI is an AI-powered video editor web app — v1 is an editor only (no 
 
 ## How it fits together
 
-```mermaid
-flowchart LR
-    subgraph Browser["Browser / desktop / Android shell"]
-        Editor[React timeline editor]
-        Export1[Browser export<br/>WebCodecs]
-    end
-    API[Django + DRF API<br/>session auth · BYOK keys encrypted]
-    DB[(Postgres / SQLite<br/>projects · EDL autosave)]
-    Queue[Redis + Celery worker]
-    Render[FFmpeg worker<br/>Auto Cut · server renders · publishing]
-    Storage[(Cloudflare R2 / local disk<br/>assets + rendered MP4)]
-    YT[YouTube<br/>yt-dlp import · OAuth publish]
-    Editor -->|JSON + cookies| API
-    API --> DB
-    API -->|jobs| Queue --> Render
-    Render --> Storage
-    Export1 --> Storage
-    API -->|import / publish| YT
-```
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/images/architecture-dark.svg" />
+    <img src=".github/images/architecture-light.svg" alt="VisionCut AI architecture: browser, desktop and Android clients connect to one editor core (timeline, Auto Cut, captions, voiceover), which renders and publishes through the Django API, Postgres, Redis/Celery queue and Cloudflare R2" width="880" />
+  </picture>
+</p>
 
 ## Stack
 
