@@ -18,6 +18,14 @@
   <a href="#setup">Quick start</a> · <a href="#features">Features</a> · <a href="DEPLOY-ORACLE.md">Deploy guide</a> · <a href="#tests">Tests</a> · MIT
 </p>
 
+<p align="center">
+  <img src=".github/images/animated-header.svg" alt="VisionCut AI animated banner — scrolling film strip, pulsing play button and a timeline playhead sweeping across tracks" width="100%" />
+</p>
+
+<p align="center">
+  <img src=".github/images/typing.svg" alt="Rotating taglines: import auto-cut publish — multi-track timeline in your browser — shorts with no watermark" width="620" />
+</p>
+
 <img src="screenshots/editor.jpg" alt="VisionCut AI editor — media panel, preview player and multi-track timeline" width="100%" />
 
 <table>
