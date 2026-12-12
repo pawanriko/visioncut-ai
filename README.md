@@ -80,6 +80,14 @@ VisionCut AI is an AI-powered video editor web app — v1 is an editor only (no 
   </picture>
 </p>
 
+<p align="center">
+  <img src=".github/images/workflow.svg" alt="Animated VisionCut workflow: import, AI auto-cut, timeline edit, voiceover and captions, export, publish — packets travel along the flow" width="100%" />
+</p>
+
+<p align="center">
+  <img src=".github/images/demo.svg" alt="Animated editor demo: preview player with pulsing play button, ranked auto-cut candidates highlighting in turn, timeline playhead sweeping across tracks, status text cycling import to publish" width="100%" />
+</p>
+
 ## Stack
 
 - Frontend: React + TypeScript + Vite (Zustand)
