@@ -14,7 +14,40 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge" alt="MIT License"></a>
 </p>
 
+<p align="center">
+  <a href="#setup">Quick start</a> · <a href="#features">Features</a> · <a href="DEPLOY-ORACLE.md">Deploy guide</a> · <a href="#tests">Tests</a> · MIT
+</p>
+
 <img src="screenshots/editor.jpg" alt="VisionCut AI editor — media panel, preview player and multi-track timeline" width="100%" />
+
+<table>
+  <tr>
+    <td width="33%" valign="top"><b>📥 Import</b><br/><sub>Upload a file or paste a YouTube link — downloaded with yt-dlp, no connected account needed.</sub></td>
+    <td width="33%" valign="top"><b>✂️ AI Auto Cut</b><br/><sub>Transcription + moment scoring + burned captions + 9:16 reframe into ranked short-clip candidates. Runs on your own BYOK key.</sub></td>
+    <td width="33%" valign="top"><b>🎞️ Timeline editor</b><br/><sub>Multi-track EDL with autosave, trim/split/speed, text, transitions, filters, stickers and markers.</sub></td>
+  </tr>
+  <tr>
+    <td valign="top"><b>🎙️ Voiceover</b><br/><sub>Generate voiceover clips with your own ElevenLabs / OpenAI-compatible key.</sub></td>
+    <td valign="top"><b>⬇️ Export</b><br/><sub>Browser export (WebCodecs) for shorts with no watermark; FFmpeg server render for long videos.</sub></td>
+    <td valign="top"><b>🚀 Publish</b><br/><sub>Background YouTube upload — resumable, private by default, scheduled publish supported.</sub></td>
+  </tr>
+</table>
+
+## Quick start
+
+```bash
+# terminal 1 — backend (Django API on :8000)
+cd backend && python -m venv .venv && .venv\Scripts\activate   # Windows; macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt && python manage.py migrate && python manage.py runserver
+
+# terminal 2 — frontend (Vite)
+cd frontend && npm install && npm run dev
+
+# terminal 3 — worker (Auto Cut / server renders / publishing)
+cd backend && celery -A config worker -l info --concurrency=1
+```
+
+Full setup, desktop/Android builds and deploy notes are in [Setup](#setup) below.
 
 VisionCut AI is an AI-powered video editor web app — v1 is an editor only (no video generation). Upload a video file or import one from a YouTube link, auto-cut it into short vertical clips, refine the result on a multi-track timeline, then export or publish. AI features run on your own API key (BYOK), so the tool itself carries no AI cost.
 
@@ -29,6 +62,28 @@ VisionCut AI is an AI-powered video editor web app — v1 is an editor only (no 
 - **Server render (long videos)** — an FFmpeg worker renders the full multi-track EDL and registers the output as a publishable asset. Long renders are paid-gated by entitlement/credits (no payment gateway in v1): without entitlement no job is created, and failed or canceled renders refund their credit exactly once.
 - **Publish** — upload to your YouTube channel as a background job: resumable upload with backoff, private by default with scheduled `publishAt`, `containsSyntheticMedia` set for AI-edited content, capped at 3 uploads/day. No mass publishing of near-identical template videos.
 - **BYOK keys** — OpenRouter, Gemini, OpenAI, a custom provider (any compatible API), and ElevenLabs. Keys are entered in Settings → AI Keys, stored encrypted, and only ever shown masked. There is no owner-level AI key.
+
+## How it fits together
+
+```mermaid
+flowchart LR
+    subgraph Browser["Browser / desktop / Android shell"]
+        Editor[React timeline editor]
+        Export1[Browser export<br/>WebCodecs]
+    end
+    API[Django + DRF API<br/>session auth · BYOK keys encrypted]
+    DB[(Postgres / SQLite<br/>projects · EDL autosave)]
+    Queue[Redis + Celery worker]
+    Render[FFmpeg worker<br/>Auto Cut · server renders · publishing]
+    Storage[(Cloudflare R2 / local disk<br/>assets + rendered MP4)]
+    YT[YouTube<br/>yt-dlp import · OAuth publish]
+    Editor -->|JSON + cookies| API
+    API --> DB
+    API -->|jobs| Queue --> Render
+    Render --> Storage
+    Export1 --> Storage
+    API -->|import / publish| YT
+```
 
 ## Stack
 
@@ -73,6 +128,9 @@ celery -A config worker -l info --concurrency=1
 
 Auto Cut and server rendering also need `ffmpeg` (and `ffprobe`) on the worker machine; YouTube link import uses yt-dlp (installed from `requirements.txt`).
 
+<details>
+<summary><strong>Desktop app, Android app & single-VM deploy details</strong></summary>
+
 ### Desktop app (Windows .exe, Electron)
 The Electron shell (`frontend/electron/main.cjs`) loads the bundled frontend
 build and calls the backend at the origin baked in via `.env.desktop`.
@@ -108,6 +166,8 @@ built frontend) for Oracle Cloud Always Free or any VPS lives in `deploy/`
 [`DEPLOY-ORACLE.md`](DEPLOY-ORACLE.md). In short: clone on the VM, run
 `bash deploy/deploy.sh`, fill `deploy/.env.production` (Neon `DATABASE_URL`,
 R2 keys, secrets), run it again.
+
+</details>
 
 ## Environment variables
 
@@ -156,5 +216,7 @@ Known gaps / Phase 2 roadmap:
 - No watermark on exports.
 
 ---
+
+[MIT License](LICENSE) · [Deploy guide](DEPLOY-ORACLE.md) · [Environment variables](#environment-variables)
 
 Built by Pawan Kumar.
