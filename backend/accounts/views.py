@@ -10,6 +10,10 @@ from django.contrib.auth.decorators import login_required
 
 from .models import UserProfile, AIProviderKey
 from .services import test_provider_connection, normalize_provider
+from .ratelimit import rate_limit
+from .urlguard import validate_provider_base_url
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 
 
 def _json(request: HttpRequest):
@@ -47,6 +51,7 @@ def session_view(request):
 
 
 @require_POST
+@rate_limit("signup", 5, 60)
 def signup(request):
     data = _json(request)
     username = (data.get('username') or '').strip()
@@ -54,8 +59,10 @@ def signup(request):
     password = data.get('password') or ''
     if not username or not password:
         return JsonResponse({'error': 'Username and password are required.'}, status=400)
-    if len(password) < 8:
-        return JsonResponse({'error': 'Password must be at least 8 characters.'}, status=400)
+    try:
+        validate_password(password, user=User(username=username, email=email))
+    except DjangoValidationError as exc:
+        return JsonResponse({'error': ' '.join(exc.messages)}, status=400)
     try:
         with transaction.atomic():
             user = User.objects.create_user(username=username, email=email, password=password)
@@ -67,6 +74,7 @@ def signup(request):
 
 
 @require_POST
+@rate_limit("login", 10, 60)
 def login_view(request):
     data = _json(request)
     username = (data.get('username') or '').strip()
@@ -142,6 +150,9 @@ def keys_list_create(request):
     api_key = data.get('api_key') or ''
     if provider == AIProviderKey.PROVIDER_CUSTOM and not base_url:
         return JsonResponse({'error': 'Custom provider requires a base URL.'}, status=400)
+    ok, message = validate_provider_base_url(base_url)
+    if not ok:
+        return JsonResponse({'error': message}, status=400)
     if not api_key.strip():
         return JsonResponse({'error': 'API key is required.'}, status=400)
 
@@ -192,6 +203,7 @@ def key_detail(request, key_id: int):
 
 @login_required
 @require_POST
+@rate_limit("key_test", 10, 60)
 def key_test(request, key_id: int):
     try:
         obj = AIProviderKey.objects.get(

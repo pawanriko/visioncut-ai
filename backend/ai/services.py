@@ -16,6 +16,7 @@ from typing import Any
 import requests
 
 from accounts.models import AIProviderKey
+from accounts.urlguard import guarded_base_url
 
 
 # ----------------------------- Transcription -----------------------------
@@ -118,7 +119,7 @@ def _chunk_audio_if_needed(audio_path: str, max_bytes: int):
 def _transcribe_one_chunk(chunk_path: str, *, provider: str, api_key: str, key_record: AIProviderKey, model: str, language: str) -> dict:
     # Default to OpenAI transcription. Also support custom OpenAI-compatible endpoints.
     if provider in (AIProviderKey.PROVIDER_OPENAI, AIProviderKey.PROVIDER_CUSTOM, ''):
-        base = (key_record.base_url or 'https://api.openai.com/v1').rstrip('/')
+        base = guarded_base_url(key_record.base_url, 'https://api.openai.com/v1')
         url = f'{base}/audio/transcriptions'
         use_model = model or 'gpt-4o-mini-transcribe'
         # gpt-4o-transcribe / gpt-4o-mini-transcribe support json or text; verbose_json not always supported the same as whisper.
@@ -163,7 +164,7 @@ def _transcribe_one_chunk(chunk_path: str, *, provider: str, api_key: str, key_r
 
     if provider == AIProviderKey.PROVIDER_GEMINI:
         # Gemini generateContent with inline audio (for smaller chunks)
-        base = (key_record.base_url or 'https://generativelanguage.googleapis.com/v1beta').rstrip('/')
+        base = guarded_base_url(key_record.base_url, 'https://generativelanguage.googleapis.com/v1beta')
         use_model = model or 'gemini-flash-latest'
         url = f'{base}/models/{use_model}:generateContent'
         import base64
@@ -188,7 +189,7 @@ def _transcribe_one_chunk(chunk_path: str, *, provider: str, api_key: str, key_r
     if provider == AIProviderKey.PROVIDER_OPENROUTER:
         # OpenRouter - use chat completions with audio not universally supported; fall back to instructing user.
         # But we can try OpenAI-compatible audio endpoint via OpenRouter if model supports; else error clearly.
-        base = (key_record.base_url or 'https://openrouter.ai/api/v1').rstrip('/')
+        base = guarded_base_url(key_record.base_url, 'https://openrouter.ai/api/v1')
         url = f'{base}/audio/transcriptions'
         use_model = model or 'openai/gpt-4o-mini-transcribe'
         headers = {'Authorization': f'Bearer {api_key}'}
@@ -399,7 +400,7 @@ def _fmt_ts(s: float) -> str:
 def _call_llm(*, provider: str, api_key: str, key_record: AIProviderKey, model: str, prompt: str) -> str:
     provider = (provider or '').lower()
     if provider == AIProviderKey.PROVIDER_GEMINI:
-        base = (key_record.base_url or 'https://generativelanguage.googleapis.com/v1beta').rstrip('/')
+        base = guarded_base_url(key_record.base_url, 'https://generativelanguage.googleapis.com/v1beta')
         use_model = model or 'gemini-flash-latest'
         url = f'{base}/models/{use_model}:generateContent'
         body = {
@@ -413,13 +414,13 @@ def _call_llm(*, provider: str, api_key: str, key_record: AIProviderKey, model: 
 
     # OpenAI-compatible (OpenRouter, OpenAI, custom)
     if provider == AIProviderKey.PROVIDER_OPENAI:
-        base = (key_record.base_url or 'https://api.openai.com/v1').rstrip('/')
+        base = guarded_base_url(key_record.base_url, 'https://api.openai.com/v1')
         use_model = model or 'gpt-4o-mini'
     elif provider == AIProviderKey.PROVIDER_OPENROUTER:
-        base = (key_record.base_url or 'https://openrouter.ai/api/v1').rstrip('/')
+        base = guarded_base_url(key_record.base_url, 'https://openrouter.ai/api/v1')
         use_model = model or 'meta/muse-ember-1.1:free'
     else:
-        base = (key_record.base_url or '').rstrip('/')
+        base = guarded_base_url(key_record.base_url, '')
         use_model = model or 'gpt-4o-mini'
         if not base:
             raise RuntimeError('Custom provider base URL is required for moment scoring.')
@@ -826,7 +827,7 @@ def synthesize_speech(text: str, *, provider: str, key_record: AIProviderKey, vo
         voice_id = str(voice or '').strip()
         if not voice_id:
             raise RuntimeError('Enter an ElevenLabs voice ID for voiceover generation.')
-        base = (key_record.base_url or 'https://api.elevenlabs.io/v1').rstrip('/')
+        base = guarded_base_url(key_record.base_url, 'https://api.elevenlabs.io/v1')
         use_model = requested_model or str(key_record.model_name or '').strip()
         if not use_model or 'transcribe' in use_model.lower():
             use_model = 'eleven_multilingual_v2'
@@ -847,7 +848,7 @@ def synthesize_speech(text: str, *, provider: str, key_record: AIProviderKey, vo
         return r.content
 
     if provider in (AIProviderKey.PROVIDER_OPENAI, AIProviderKey.PROVIDER_CUSTOM):
-        base = (key_record.base_url or 'https://api.openai.com/v1').rstrip('/')
+        base = guarded_base_url(key_record.base_url, 'https://api.openai.com/v1')
         if provider == AIProviderKey.PROVIDER_CUSTOM and not base:
             raise RuntimeError('Custom provider base URL is required for voiceover generation.')
         use_model = requested_model or str(key_record.model_name or '').strip()

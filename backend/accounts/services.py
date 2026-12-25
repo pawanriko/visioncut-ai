@@ -8,6 +8,7 @@ from typing import Tuple
 import requests
 
 from .models import AIProviderKey
+from .urlguard import guarded_base_url
 
 
 def normalize_provider(value: str | None) -> str:
@@ -40,7 +41,7 @@ def test_provider_connection(key: AIProviderKey) -> Tuple[bool, str]:
 
 
 def _test_openrouter(api_key: str, key: AIProviderKey) -> Tuple[bool, str]:
-    base = (key.base_url or 'https://openrouter.ai/api/v1').rstrip('/')
+    base = guarded_base_url(key.base_url, 'https://openrouter.ai/api/v1')
     # /auth/key requires a valid key (401 otherwise); /models is public and
     # would report any placeholder key as valid.
     r = requests.get(f'{base}/auth/key', headers={'Authorization': f'Bearer {api_key}'}, timeout=15)
@@ -53,7 +54,7 @@ def _test_openrouter(api_key: str, key: AIProviderKey) -> Tuple[bool, str]:
 
 def _test_gemini(api_key: str, key: AIProviderKey) -> Tuple[bool, str]:
     # Gemini API key can be passed as query param for a simple list models check.
-    base = (key.base_url or 'https://generativelanguage.googleapis.com/v1beta').rstrip('/')
+    base = guarded_base_url(key.base_url, 'https://generativelanguage.googleapis.com/v1beta')
     r = requests.get(f'{base}/models', params={'key': api_key}, timeout=15)
     if r.status_code == 200:
         return True, 'Gemini key is valid.'
@@ -63,7 +64,7 @@ def _test_gemini(api_key: str, key: AIProviderKey) -> Tuple[bool, str]:
 
 
 def _test_openai(api_key: str, key: AIProviderKey) -> Tuple[bool, str]:
-    base = (key.base_url or 'https://api.openai.com/v1').rstrip('/')
+    base = guarded_base_url(key.base_url, 'https://api.openai.com/v1')
     r = requests.get(f'{base}/models', headers={'Authorization': f'Bearer {api_key}'}, timeout=15)
     if r.status_code == 200:
         return True, 'OpenAI key is valid.'
@@ -82,7 +83,7 @@ def _test_elevenlabs(api_key: str) -> Tuple[bool, str]:
 
 
 def _test_custom(api_key: str, key: AIProviderKey) -> Tuple[bool, str]:
-    base = (key.base_url or '').rstrip('/')
+    base = guarded_base_url(key.base_url, '')
     if not base:
         return False, 'Custom provider base URL is required.'
     # Best-effort: try OpenAI-compatible /models endpoint.

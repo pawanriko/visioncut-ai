@@ -40,6 +40,8 @@
         sync: false
       - key: BYOK_ENCRYPTION_SECRET
         sync: false
+      - key: SECURE_PROXY_SSL_HEADER
+        value: "1"
       - key: DEBUG
         value: "0"
       - key: ALLOWED_HOSTS

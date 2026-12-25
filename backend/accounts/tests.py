@@ -74,3 +74,55 @@ class YouTubeOAuthRecordIsolationTests(TestCase):
         self.assertEqual(self.client.get(f'/api/accounts/keys/{self.oauth.id}/').status_code, 404)
         self.assertEqual(self.client.delete(f'/api/accounts/keys/{self.oauth.id}/').status_code, 404)
         self.assertTrue(AIProviderKey.objects.filter(id=self.oauth.id).exists())
+
+
+class SecurityTests(TestCase):
+    """Rate limiting, password validators, SSRF guard (2026-12-25)."""
+
+    def setUp(self):
+        from django.core.cache import cache
+
+        cache.clear()
+        self.client = Client()
+
+    def test_login_throttled_after_10_attempts_per_minute(self):
+        import json
+
+        for _ in range(10):
+            res = self.client.post(
+                '/api/accounts/login/',
+                data=json.dumps({'username': 'nobody', 'password': 'wrong-1'}),
+                content_type='application/json',
+            )
+            self.assertEqual(res.status_code, 401)
+        res = self.client.post(
+            '/api/accounts/login/',
+            data=json.dumps({'username': 'nobody', 'password': 'wrong-1'}),
+            content_type='application/json',
+        )
+        self.assertEqual(res.status_code, 429)
+
+    def test_signup_rejects_common_password(self):
+        import json
+
+        res = self.client.post(
+            '/api/accounts/signup/',
+            data=json.dumps({'username': 'weak', 'password': 'password123'}),
+            content_type='application/json',
+        )
+        self.assertEqual(res.status_code, 400)
+
+    def test_urlguard_blocks_private_and_http_in_production(self):
+        from django.test import override_settings
+
+        from accounts.urlguard import validate_provider_base_url
+
+        with override_settings(DEBUG=False):
+            ok, _ = validate_provider_base_url('https://127.0.0.1/v1')
+            self.assertFalse(ok)
+            ok, _ = validate_provider_base_url('https://169.254.169.254/latest')
+            self.assertFalse(ok)
+            ok, _ = validate_provider_base_url('http://api.openai.com/v1')
+            self.assertFalse(ok)
+            ok, _ = validate_provider_base_url('https://8.8.8.8/v1')
+            self.assertTrue(ok)

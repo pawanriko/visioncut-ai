@@ -11,6 +11,9 @@ load_dotenv(BASE_DIR / '.env')
 
 SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', 'dev-insecure-change-me')
 DEBUG = os.environ.get('DEBUG', '1') == '1'
+# Fail closed on Render: debug off even if DEBUG was dropped from env.
+if os.environ.get('RENDER_EXTERNAL_HOSTNAME'):
+    DEBUG = False
 if not DEBUG and SECRET_KEY == 'dev-insecure-change-me':
     # BYOK keys are encrypted with a key derived from this secret; running
     # production on the public default would make them decryptable by anyone.
@@ -109,6 +112,12 @@ if os.environ.get('SECURE_PROXY_SSL_HEADER') == '1':
 if not DEBUG:
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
+    SECURE_HSTS_SECONDS = 31536000
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    # Only redirect to https when the proxy header is trusted (above);
+    # otherwise Django sees plain http behind the proxy and would loop.
+    if os.environ.get('SECURE_PROXY_SSL_HEADER') == '1':
+        SECURE_SSL_REDIRECT = True
 
 REST_FRAMEWORK = {
     'DEFAULT_AUTHENTICATION_CLASSES': [
